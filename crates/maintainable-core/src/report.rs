@@ -48,6 +48,10 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Band {
@@ -131,6 +135,9 @@ pub struct Coupling {
     pub shared: u32,
     /// Share of the less-changed file's commits that also changed the other, 0 to 100.
     pub degree: u32,
+    /// Neither file's text names the other, so nothing in the code shows the link.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -140,6 +147,43 @@ pub struct FileChurn {
     pub added: u32,
     pub deleted: u32,
     pub authors: u32,
+    /// Lines written in the window that were changed again soon after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rewrite: Option<RewriteRate>,
+    /// How long lines written in the window last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub half_life: Option<HalfLife>,
+}
+
+/// Lines written in the history window, and how many of them were changed
+/// or deleted again within `days` days.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewriteRate {
+    pub lines: u32,
+    pub rewritten: u32,
+    /// `rewritten / lines`, 0 to 1.
+    pub rate: f64,
+    pub days: u32,
+}
+
+/// Median days a line lasts before it is changed or deleted. When `reached`
+/// is false, fewer than half have changed and lines last longer than `days`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HalfLife {
+    pub days: u32,
+    pub reached: bool,
+    pub lines: u32,
+}
+
+/// How many people changed a function in the last two years, and when it was
+/// last changed. Counts only: nobody is named.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Knowledge {
+    pub authors: u32,
+    pub last_changed_days: u32,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -168,6 +212,12 @@ pub struct FunctionReport {
     /// The reason from a `maintainable-ignore` comment above the function.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignored: Option<String>,
+    /// Estimated seconds to read and understand the function.
+    #[serde(default)]
+    pub reading_seconds: u32,
+    /// Who has worked on it, for risky functions only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knowledge: Option<Knowledge>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -252,6 +302,12 @@ pub struct ChangedFunction {
     /// The reason from a `maintainable-ignore` comment above the function.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignored: Option<String>,
+    /// Lines added or deleted in this function since the base.
+    #[serde(default)]
+    pub changed_lines: u32,
+    /// Estimated seconds to review this change.
+    #[serde(default)]
+    pub review_seconds: u32,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -345,4 +401,142 @@ pub struct Report {
     /// Files that usually change together, from git history.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coupling: Vec<Coupling>,
+    /// Outcome measures from history and changes. Absent without git.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insights: Option<Insights>,
+}
+
+/// Outcome measures: what happened to code after it was written.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Insights {
+    /// Lines written in the window that were changed or deleted again within two weeks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rewrite: Option<RewriteRate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub half_life: Option<HalfLife>,
+    /// Commits that say an AI assistant helped, next to every other commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assisted: Option<Assisted>,
+    /// Near-copies where one changed since the base and its twin didn't.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drifted: Vec<DriftedCopy>,
+    /// Pairs in `coupling` with `hidden` set.
+    #[serde(default)]
+    pub hidden_coupling: u32,
+    /// Changed functions, by whether a test that mentions them changed too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests: Option<TestFollow>,
+    /// Cognitive complexity times commits, summed over the window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<ComplexityCost>,
+    /// Estimated minutes to review the changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ReviewTime>,
+    /// How many people know the risky functions. Counts only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knowledge: Option<KnowledgeSpread>,
+}
+
+/// Numbers for one group of commits.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitGroup {
+    pub commits: u32,
+    pub lines_added: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rewrite: Option<RewriteRate>,
+    /// Functions whose recent lines mostly came from this group.
+    pub functions: u32,
+    /// Of those, how many are over a refactor limit.
+    pub refactor: u32,
+    /// Made-up imports on lines this group wrote.
+    pub made_up_imports: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Assisted {
+    /// Assistants named in the commits, most common first.
+    pub assistants: Vec<String>,
+    pub ai: CommitGroup,
+    /// Commits that name no assistant. Unknown, not "written by a person".
+    pub unmarked: CommitGroup,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriftedCopy {
+    pub id: String,
+    pub path: String,
+    pub name: String,
+    pub twin_id: String,
+    pub twin_path: String,
+    pub twin_name: String,
+    /// Similarity before the change, and now, 0 to 1.
+    pub before: f64,
+    pub now: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestFollow {
+    pub changed: u32,
+    /// A test file that mentions it changed too.
+    pub test_changed: u32,
+    /// A test mentions it, but no such test changed.
+    pub test_unchanged: u32,
+    /// No test mentions it.
+    pub no_test: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CostItem {
+    pub id: String,
+    pub path: String,
+    pub name: String,
+    pub cognitive: u32,
+    pub commits: u32,
+    pub cost: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComplexityCost {
+    pub total: u32,
+    /// The functions that cost most, biggest first.
+    pub top: Vec<CostItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewItem {
+    pub id: String,
+    pub path: String,
+    pub name: String,
+    pub minutes: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewTime {
+    pub minutes: u32,
+    pub lines: u32,
+    /// The functions that take most of it, longest first.
+    pub top: Vec<ReviewItem>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeSpread {
+    /// Hot and critical functions.
+    pub risky: u32,
+    /// Of those, how many were looked at (the riskiest files first).
+    pub checked: u32,
+    /// Changed by one person only in the last two years.
+    pub one_author: u32,
+    /// Not changed in `untouched_days` days or more.
+    pub untouched: u32,
+    pub untouched_days: u32,
 }

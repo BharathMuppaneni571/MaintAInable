@@ -12,6 +12,7 @@ use crate::changes::{self, CurrentFile, RANK_MIN_FUNCTIONS};
 use crate::churn::{self, GitHistory};
 use crate::config::{Config, Preset, Rules};
 use crate::extract::{self, FileExtract};
+use crate::insights;
 use crate::report::*;
 use crate::score::{self, Distribution, Sorted};
 use crate::walk::{self, SourceFile};
@@ -198,14 +199,16 @@ fn run(opts: &Options, progress: &(dyn Fn(Progress) + Sync), cancel: &AtomicBool
         .as_ref()
         .map(|g| g.files_by_churn().into_iter().take(config.blame_limit).enumerate().map(|(i, p)| (p, i)).collect())
         .unwrap_or_default();
-    let function_churn: Vec<Vec<Option<FunctionChurn>>> = measured
+    // Each file's churn per function, and its blame when there is one.
+    type Blame = (Vec<Option<u32>>, Option<Vec<Option<usize>>>);
+    let churned: Vec<(Vec<Option<FunctionChurn>>, Option<Blame>)> = measured
         .par_iter()
-        .map(|m| -> Result<Vec<Option<FunctionChurn>>, Cancelled> {
+        .map(|m| -> Result<(Vec<Option<FunctionChurn>>, Option<Blame>), Cancelled> {
             check()?;
             let n = m.extract.functions.len();
-            let Some(g) = &git else { return Ok(vec![None; n]) };
+            let Some(g) = &git else { return Ok((vec![None; n], None)) };
             let Some(fc) = g.file_churn(&m.file.rel) else {
-                return Ok(vec![Some(FunctionChurn { commits: 0, estimated: false }); n]);
+                return Ok((vec![Some(FunctionChurn { commits: 0, estimated: false }); n], None));
             };
             if blamed.contains_key(m.file.rel.as_str()) {
                 if let Ok(Some(blame)) = g.blame_lines(&m.file.rel) {
@@ -217,7 +220,7 @@ fn run(opts: &Options, progress: &(dyn Fn(Progress) + Sync), cancel: &AtomicBool
                         )),
                         _ => None,
                     };
-                    return Ok(m
+                    let churn = m
                         .extract
                         .functions
                         .iter()
@@ -225,12 +228,14 @@ fn run(opts: &Options, progress: &(dyn Fn(Progress) + Sync), cancel: &AtomicBool
                             let commits = churn::commits_in_range(&blame, map.as_deref(), f.range.start_line, f.range.end_line);
                             Some(FunctionChurn { commits, estimated: false })
                         })
-                        .collect());
+                        .collect();
+                    return Ok((churn, Some((blame, map))));
                 }
             }
-            Ok(vec![Some(FunctionChurn { commits: fc.commits, estimated: true }); n])
+            Ok((vec![Some(FunctionChurn { commits: fc.commits, estimated: true }); n], None))
         })
         .collect::<Result<_, Cancelled>>()?;
+    let (function_churn, blames): (Vec<_>, Vec<_>) = churned.into_iter().unzip();
     check()?;
 
     progress(Progress::Phase { name: "scoring" });
@@ -288,6 +293,8 @@ fn run(opts: &Options, progress: &(dyn Fn(Progress) + Sync), cancel: &AtomicBool
                 reasons: score::reasons(&f.metrics, &dist, fc.as_ref().map(|c| (c.commits, churn_pct.unwrap_or(0.0)))),
                 increments: f.increments.clone(),
                 ignored: crate::checks::ignore_reason(&m.content, f.range.start_line),
+                reading_seconds: insights::reading_seconds(f),
+                knowledge: None,
             });
         }
         let max_risk = functions.iter().map(|f| f.risk).max().unwrap_or(0);
@@ -344,7 +351,7 @@ fn run(opts: &Options, progress: &(dyn Fn(Progress) + Sync), cancel: &AtomicBool
     summary.critical = summary.bands.critical;
     summary.health = score::health(risks);
 
-    let changes = match (&opts.changes, &git) {
+    let computed = match (&opts.changes, &git) {
         (Some(base), Some(g)) => {
             progress(Progress::Phase { name: "checking changes" });
             let current: Vec<CurrentFile> = measured
@@ -366,6 +373,10 @@ fn run(opts: &Options, progress: &(dyn Fn(Progress) + Sync), cancel: &AtomicBool
         // Without git there is nothing to compare with. The report says so in
         // `git.note`; commands that need changes check for them.
         _ => None,
+    };
+    let (changes, drifted, changed_files) = match computed {
+        Some(c) => (Some(c.changes), c.drifted, c.changed_files),
+        None => (None, Vec::new(), Vec::new()),
     };
 
     // The extra checks: security, imports, comments, dead code, tests, dependencies.
@@ -420,7 +431,7 @@ fn run(opts: &Options, progress: &(dyn Fn(Progress) + Sync), cancel: &AtomicBool
     };
 
     // Files that keep changing together, among the ones still here.
-    let coupling = match &git {
+    let mut coupling = match &git {
         Some(g) => {
             let here: std::collections::HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
             g.coupling(COUPLING_MIN_SHARED, usize::MAX)
@@ -431,6 +442,37 @@ fn run(opts: &Options, progress: &(dyn Fn(Progress) + Sync), cancel: &AtomicBool
         }
         None => Vec::new(),
     };
+
+    let insights = match &git {
+        Some(g) if g.head().is_some() => {
+            progress(Progress::Phase { name: "measuring outcomes" });
+            let texts: Vec<(&str, std::borrow::Cow<str>)> = measured.iter().map(|m| (m.file.rel.as_str(), String::from_utf8_lossy(&m.content))).collect();
+            let text_of: HashMap<&str, &str> = texts.iter().map(|(r, t)| (*r, t.as_ref())).collect();
+            let hidden_coupling = insights::mark_hidden(&mut coupling, &text_of);
+            let blamed: Vec<insights::Blamed> = measured
+                .iter()
+                .zip(&blames)
+                .filter_map(|(m, b)| b.as_ref().map(|(blame, map)| insights::Blamed { rel: &m.file.rel, blame, map: map.as_deref() }))
+                .collect();
+            let assisted = insights::assisted(g, &files, &blamed, &issues, |rel| changes::Limits::of(rules.for_file(rel).preset));
+            let contents: HashMap<&str, &[u8]> = measured.iter().map(|m| (m.file.rel.as_str(), m.content.as_slice())).collect();
+            let knowledge = insights::knowledge(g, &mut files, &contents);
+            let pairs: Vec<(&str, &str)> = texts.iter().map(|(r, t)| (*r, t.as_ref())).collect();
+            Some(Insights {
+                rewrite: g.rewrite_rate(|_| true),
+                half_life: g.half_life(|_| true),
+                assisted: Some(assisted),
+                drifted,
+                hidden_coupling,
+                tests: changes.as_ref().and_then(|c| insights::tests(c, &pairs, &changed_files)),
+                cost: insights::cost(&files),
+                review: changes.as_ref().and_then(insights::review),
+                knowledge,
+            })
+        }
+        _ => None,
+    };
+    check()?;
 
     Ok(Report {
         schema: SCHEMA,
@@ -447,6 +489,7 @@ fn run(opts: &Options, progress: &(dyn Fn(Progress) + Sync), cancel: &AtomicBool
         issues,
         preset: rules.for_file("").preset,
         coupling,
+        insights,
     })
 }
 
@@ -477,11 +520,12 @@ pub fn analyze_file(path: &Path, project: Option<&Report>) -> anyhow::Result<Fil
         .zip(ids)
         .map(|(f, id)| {
             let c = score::complexity(&f.metrics, &dist);
-            // Keep the churn the project run found for the same function.
-            let churn = previous.and_then(|p| p.functions.iter().find(|pf| pf.id == id)).and_then(|pf| pf.churn.clone());
+            // Keep the churn and knowledge the project run found for the same function.
+            let earlier = previous.and_then(|p| p.functions.iter().find(|pf| pf.id == id));
+            let churn = earlier.and_then(|pf| pf.churn.clone());
             let risk = score::risk(&f.metrics, c, None);
             FunctionReport {
-                id,
+                id: id.clone(),
                 name: f.name.clone(),
                 qualified_name: f.qualified_name.clone(),
                 range: f.range,
@@ -493,6 +537,8 @@ pub fn analyze_file(path: &Path, project: Option<&Report>) -> anyhow::Result<Fil
                 reasons: score::reasons(&f.metrics, &dist, None),
                 increments: f.increments.clone(),
                 ignored: crate::checks::ignore_reason(&content, f.range.start_line),
+                reading_seconds: insights::reading_seconds(f),
+                knowledge: earlier.and_then(|pf| pf.knowledge.clone()),
             }
         })
         .collect();

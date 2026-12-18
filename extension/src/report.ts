@@ -40,6 +40,34 @@ export interface FunctionReport {
   increments: Increment[];
   /** The reason from a `maintainable-ignore` comment above the function. */
   ignored?: string;
+  /** Estimated seconds to read and understand the function. */
+  readingSeconds?: number;
+  /** How many people changed it in the last two years. Counts only. */
+  knowledge?: Knowledge;
+}
+
+/** How many people changed a function lately. Nobody is named. */
+export interface Knowledge {
+  authors: number;
+  lastChangedDays: number;
+}
+
+/** Lines written in the window that were changed or deleted again soon after. */
+export interface RewriteRate {
+  lines: number;
+  rewritten: number;
+  /** 0 to 1. */
+  rate: number;
+  /** How soon counts as a rewrite. */
+  days: number;
+}
+
+/** Median days a line lives before it is changed or deleted. */
+export interface HalfLife {
+  days: number;
+  /** False when over half the lines are still alive, so `days` is a lower bound. */
+  reached: boolean;
+  lines: number;
 }
 
 export interface FileReport {
@@ -48,7 +76,7 @@ export interface FileReport {
   sloc: number;
   risk: number;
   band: Band;
-  churn?: { commits: number; added: number; deleted: number; authors: number };
+  churn?: { commits: number; added: number; deleted: number; authors: number; rewrite?: RewriteRate; halfLife?: HalfLife };
   functions: FunctionReport[];
 }
 
@@ -66,6 +94,10 @@ export interface ChangedFunction {
   similarTo?: { id: string; path: string; name: string; similarity: number };
   increments: Increment[];
   ignored?: string;
+  /** Lines added or changed in it since the base. */
+  changedLines?: number;
+  /** Estimated seconds to review the change. */
+  reviewSeconds?: number;
 }
 
 export type Preset = "relaxed" | "balanced" | "strict";
@@ -80,6 +112,8 @@ export interface Coupling {
   shared: number;
   /** Share of the less-changed file's commits that also changed the other, 0 to 100. */
   degree: number;
+  /** Neither file imports or names the other, so nothing in the code explains the link. */
+  hidden?: boolean;
 }
 
 export interface Issue {
@@ -107,6 +141,76 @@ export interface HistoryPoint {
   cognitive: number;
   nesting: number;
   sloc: number;
+}
+
+/** Numbers for one group of commits. */
+export interface CommitGroup {
+  commits: number;
+  linesAdded: number;
+  rewrite?: RewriteRate;
+  /** Functions whose recent lines mostly came from this group. */
+  functions: number;
+  /** Of those, how many are over a refactor limit. */
+  refactor: number;
+  madeUpImports: number;
+}
+
+/** Commits that name an AI assistant next to all other commits. */
+export interface Assisted {
+  assistants: string[];
+  ai: CommitGroup;
+  /** Commits that name no assistant. Unknown, not "written by a person". */
+  unmarked: CommitGroup;
+}
+
+/** A near-copy that changed while its twin did not. */
+export interface DriftedCopy {
+  id: string;
+  path: string;
+  name: string;
+  twinId: string;
+  twinPath: string;
+  twinName: string;
+  /** Similarity before the change and now, 0 to 1. */
+  before: number;
+  now: number;
+}
+
+export interface TestFollow {
+  changed: number;
+  testChanged: number;
+  testUnchanged: number;
+  noTest: number;
+}
+
+export interface CostItem {
+  id: string;
+  path: string;
+  name: string;
+  cognitive: number;
+  commits: number;
+  cost: number;
+}
+
+export interface ReviewItem {
+  id: string;
+  path: string;
+  name: string;
+  minutes: number;
+}
+
+/** Outcome measures: what happened to code after it was written. */
+export interface Insights {
+  rewrite?: RewriteRate;
+  halfLife?: HalfLife;
+  assisted?: Assisted;
+  drifted?: DriftedCopy[];
+  hiddenCoupling?: number;
+  tests?: TestFollow;
+  cost?: { total: number; top: CostItem[] };
+  review?: { minutes: number; lines: number; top: ReviewItem[] };
+  /** Counts only; nobody is named. */
+  knowledge?: { risky: number; checked: number; oneAuthor: number; untouched: number; untouchedDays: number };
 }
 
 export interface Report {
@@ -142,6 +246,8 @@ export interface Report {
   issues?: Issue[];
   coupling?: Coupling[];
   preset?: Preset;
+  /** Present from analyzer 1.1.0 on, when git history is available. */
+  insights?: Insights;
 }
 
 export const SUPPORTED_SCHEMA = 1;

@@ -12,7 +12,8 @@ use gix::bstr::{BStr, ByteSlice};
 use gix::ObjectId;
 
 use crate::lang;
-use crate::report::{Coupling, FileChurn};
+use crate::lineage::{self, Life, Lineage};
+use crate::report::{Coupling, FileChurn, HalfLife, RewriteRate};
 
 /// Most commits read from history, newest first.
 pub const MAX_COMMITS: usize = 5000;
@@ -30,6 +31,21 @@ struct FileStats {
     authors: HashSet<String>,
 }
 
+/// A source file changed by a commit: (commit index, path, old blob, new blob).
+type FileEvent = (u32, String, Option<ObjectId>, Option<ObjectId>);
+
+/// Per line: the author index and time of the last change, plus how many
+/// authors there are.
+pub type LineAuthors = (Vec<Option<(u32, i64)>>, usize);
+
+/// One commit read from history.
+#[derive(Debug, Clone)]
+pub struct CommitMeta {
+    pub time: i64,
+    /// The AI assistant the commit says helped write it.
+    pub assistant: Option<&'static str>,
+}
+
 pub struct GitHistory {
     repo: gix::ThreadSafeRepository,
     head: Option<ObjectId>,
@@ -37,7 +53,10 @@ pub struct GitHistory {
     /// with a trailing `/`, or empty when they are the same folder.
     prefix: String,
     files: HashMap<String, FileStats>,
-    window_commits: HashSet<ObjectId>,
+    /// Commits in the window, newest first, and each one's index there.
+    commits: Vec<CommitMeta>,
+    commit_index: HashMap<ObjectId, u32>,
+    lineage: Lineage,
     /// How many commits changed each pair of source files together, keyed
     /// with the smaller path first.
     pairs: HashMap<(String, String), u32>,
@@ -46,6 +65,7 @@ pub struct GitHistory {
     pub shallow: bool,
     /// Commit time cutoff, in seconds since the epoch.
     cutoff: i64,
+    head_time: i64,
 }
 
 impl std::fmt::Debug for GitHistory {
@@ -129,23 +149,6 @@ fn blob_text(repo: &gix::Repository, id: Option<ObjectId>) -> Option<String> {
     Some(String::from_utf8_lossy(&blob.data).into_owned())
 }
 
-fn line_counts(old: &str, new: &str) -> (u32, u32) {
-    let diff = similar::TextDiff::from_lines(old, new);
-    let (mut added, mut deleted) = (0u32, 0u32);
-    for op in diff.ops() {
-        match op {
-            similar::DiffOp::Insert { new_len, .. } => added += *new_len as u32,
-            similar::DiffOp::Delete { old_len, .. } => deleted += *old_len as u32,
-            similar::DiffOp::Replace { old_len, new_len, .. } => {
-                added += *new_len as u32;
-                deleted += *old_len as u32;
-            }
-            similar::DiffOp::Equal { .. } => {}
-        }
-    }
-    (added, deleted)
-}
-
 /// For each line of `work`, the index of the identical line in `head`, if
 /// it is unchanged. Lets blame (which reads HEAD) answer for edited files.
 pub fn map_lines(head: &str, work: &str) -> Vec<Option<usize>> {
@@ -193,12 +196,15 @@ impl GitHistory {
             head: None,
             prefix,
             files: HashMap::new(),
-            window_commits: HashSet::new(),
+            commits: Vec::new(),
+            commit_index: HashMap::new(),
+            lineage: Lineage::default(),
             pairs: HashMap::new(),
             window_days,
             commits_scanned: 0,
             shallow,
             cutoff: 0,
+            head_time: 0,
         };
         let head = match repo.head_commit() {
             Ok(c) => c,
@@ -206,6 +212,7 @@ impl GitHistory {
         };
         hist.head = Some(head.id);
         let head_time = head.time()?.seconds;
+        hist.head_time = head_time;
         hist.cutoff = head_time - window_days as i64 * 86_400;
 
         let walk = repo
@@ -218,6 +225,8 @@ impl GitHistory {
         let mut dir = Vec::new();
         let mut changes = Vec::new();
         let mut touched: Vec<String> = Vec::new();
+        // Source file changes, newest commit first, for the line history below.
+        let mut events: Vec<FileEvent> = Vec::new();
         for info in walk {
             let info = info?;
             if hist.commits_scanned as usize >= max_commits {
@@ -229,8 +238,14 @@ impl GitHistory {
                 continue;
             }
             hist.commits_scanned += 1;
-            hist.window_commits.insert(info.id);
-            let author = commit.author()?.email.to_str_lossy().to_lowercase();
+            let signature = commit.author()?;
+            let author = signature.email.to_str_lossy().to_lowercase();
+            let index = hist.commits.len() as u32;
+            hist.commit_index.insert(info.id, index);
+            hist.commits.push(CommitMeta {
+                time: commit.time()?.seconds,
+                assistant: crate::assist::assistant(&commit.message_raw_sloppy().to_str_lossy(), &signature.name.to_str_lossy(), &author),
+            });
             let new_tree = commit.tree_id()?.detach();
             let old_tree = match parents.first() {
                 Some(p) => Some(repo.find_commit(*p)?.tree_id()?.detach()),
@@ -244,18 +259,11 @@ impl GitHistory {
                 if lang::for_path(Path::new(rel)).is_none() {
                     continue;
                 }
-                let (added, deleted) = match (blob_text(&repo, old), blob_text(&repo, new)) {
-                    (Some(a), Some(b)) => line_counts(&a, &b),
-                    (None, Some(b)) if old.is_none() => (b.lines().count() as u32, 0),
-                    (Some(a), None) if new.is_none() => (0, a.lines().count() as u32),
-                    _ => (0, 0),
-                };
                 let s = hist.files.entry(rel.to_string()).or_default();
                 s.commits += 1;
-                s.added += added;
-                s.deleted += deleted;
                 s.authors.insert(author.clone());
                 touched.push(rel.to_string());
+                events.push((index, rel.to_string(), old, new));
             }
             // A commit that touches many files (a rename, a reformat, a big
             // merge squash) says little about which files belong together.
@@ -268,7 +276,80 @@ impl GitHistory {
                 }
             }
         }
+        hist.read_lines(&repo, events);
         Ok(Some(hist))
+    }
+
+    /// Line counts per file, and the line history, replayed oldest first.
+    fn read_lines(&mut self, repo: &gix::Repository, mut events: Vec<FileEvent>) {
+        events.reverse();
+        for group in events.chunk_by(|a, b| a.0 == b.0) {
+            self.replay(repo, group);
+        }
+    }
+
+    /// One commit's changes to source files.
+    fn replay(&mut self, repo: &gix::Repository, group: &[FileEvent]) {
+        let commit = group[0].0;
+        let time = self.commits[commit as usize].time;
+        // A file deleted and another added with the same content: a move.
+        let moved: HashMap<ObjectId, &str> = group.iter().filter(|e| e.3.is_none()).filter_map(|e| e.2.map(|id| (id, e.1.as_str()))).collect();
+        let mut moves: HashSet<&str> = HashSet::new();
+        for (_, rel, old, new) in group {
+            if let (None, Some(from)) = (old, new.and_then(|id| moved.get(&id))) {
+                self.lineage.rename(from, rel);
+                moves.insert(from);
+                moves.insert(rel);
+            }
+        }
+        for (_, rel, old, new) in group {
+            let (a, b) = (blob_text(repo, *old), blob_text(repo, *new));
+            let readable = (old.is_none() || a.is_some()) && (new.is_none() || b.is_some());
+            let count = |t: &Option<String>| t.as_deref().map_or(0, |t| t.lines().count() as u32);
+            let (added, deleted) = if !readable {
+                self.lineage.forget(rel);
+                (0, 0)
+            } else if moves.contains(rel.as_str()) {
+                // Counted as before, but the lines live on in the new place.
+                (count(&b), count(&a))
+            } else {
+                self.lineage.change(rel, a.as_deref(), b.as_deref(), time, commit)
+            };
+            let s = self.files.entry(rel.clone()).or_default();
+            s.added += added;
+            s.deleted += deleted;
+        }
+    }
+
+    /// The commit at `index`, as `blame_lines` reports it.
+    pub fn commit(&self, index: u32) -> Option<&CommitMeta> {
+        self.commits.get(index as usize)
+    }
+
+    pub fn commits(&self) -> &[CommitMeta] {
+        &self.commits
+    }
+
+    pub fn head_time(&self) -> i64 {
+        self.head_time
+    }
+
+    /// Lines written in the window, with when they were written and changed.
+    pub fn lives(&self) -> &[Life] {
+        &self.lineage.lives
+    }
+
+    pub fn rewrite_rate(&self, keep: impl Fn(&Life) -> bool) -> Option<RewriteRate> {
+        lineage::rewrite(self.lineage.lives.iter().filter(|l| keep(l)), self.cutoff, self.head_time)
+    }
+
+    pub fn half_life(&self, keep: impl Fn(&Life) -> bool) -> Option<HalfLife> {
+        lineage::half_life(self.lineage.lives.iter().filter(|l| keep(l)), self.head_time)
+    }
+
+    /// Index of `rel` in the line history, to filter lives by file.
+    pub fn lineage_file(&self, rel: &str) -> Option<u32> {
+        self.lineage.file_index(rel)
     }
 
     pub fn head(&self) -> Option<ObjectId> {
@@ -276,11 +357,17 @@ impl GitHistory {
     }
 
     pub fn file_churn(&self, rel: &str) -> Option<FileChurn> {
-        self.files.get(rel).map(|s| FileChurn {
-            commits: s.commits,
-            added: s.added,
-            deleted: s.deleted,
-            authors: s.authors.len() as u32,
+        self.files.get(rel).map(|s| {
+            let file = self.lineage.file_index(rel);
+            let mine = |l: &Life| Some(l.file) == file;
+            FileChurn {
+                commits: s.commits,
+                added: s.added,
+                deleted: s.deleted,
+                authors: s.authors.len() as u32,
+                rewrite: file.and_then(|_| self.rewrite_rate(mine)),
+                half_life: file.and_then(|_| self.half_life(mine)),
+            }
         })
     }
 
@@ -300,7 +387,7 @@ impl GitHistory {
             .filter(|(_, n)| **n >= min_shared)
             .map(|((a, b), n)| {
                 let fewer = self.files[a].commits.min(self.files[b].commits).max(1);
-                Coupling { a: a.clone(), b: b.clone(), shared: *n, degree: (n * 100 / fewer).min(100) }
+                Coupling { a: a.clone(), b: b.clone(), shared: *n, degree: (n * 100 / fewer).min(100), hidden: false }
             })
             .collect();
         out.sort_by(|x, y| y.shared.cmp(&x.shared).then(y.degree.cmp(&x.degree)).then(x.a.cmp(&y.a)).then(x.b.cmp(&y.b)));
@@ -327,8 +414,9 @@ impl GitHistory {
         Some(data)
     }
 
-    /// For each line of `rel` at HEAD, an id of the in-window commit that last
-    /// touched it, or `None` for lines older than the window. Thread-safe.
+    /// For each line of `rel` at HEAD, the index (see `commit`) of the
+    /// in-window commit that last touched it, or `None` for lines older than
+    /// the window. Thread-safe.
     pub fn blame_lines(&self, rel: &str) -> anyhow::Result<Option<Vec<Option<u32>>>> {
         let Some(head) = self.head else { return Ok(None) };
         let repo = self.repo.to_thread_local();
@@ -337,14 +425,12 @@ impl GitHistory {
             diff_algorithm: None,
             ranges: Default::default(),
             since: Some(gix::date::Time::new(self.cutoff, 0)),
-            rewrites: None,
+            rewrites: Some(gix::diff::Rewrites::default()),
         };
         let outcome = match repo.blame_file(BStr::new(path.as_bytes()), head, options) {
             Ok(o) => o,
             Err(_) => return Ok(None), // not in HEAD (new file) or unreadable
         };
-        // Small stable ids for commits, so callers can count distinct ones cheaply.
-        let mut ids: HashMap<ObjectId, u32> = HashMap::new();
         let mut lines: Vec<Option<u32>> = Vec::new();
         for e in &outcome.entries {
             let start = e.start_in_blamed_file as usize;
@@ -352,15 +438,57 @@ impl GitHistory {
             if lines.len() < end {
                 lines.resize(end, None);
             }
-            if self.window_commits.contains(&e.commit_id) {
-                let next = ids.len() as u32;
-                let id = *ids.entry(e.commit_id).or_insert(next);
+            if let Some(&id) = self.commit_index.get(&e.commit_id) {
                 for slot in &mut lines[start..end] {
                     *slot = Some(id);
                 }
             }
         }
         Ok(Some(lines))
+    }
+}
+
+impl GitHistory {
+    /// For each line of `rel` at HEAD, who last changed it (an index into the
+    /// returned list of authors) and when, looking back `days` days. Lines
+    /// last changed before that come back with the oldest commit reached,
+    /// which is older than `days`.
+    pub fn line_authors(&self, rel: &str, days: u32) -> Option<LineAuthors> {
+        let head = self.head?;
+        let repo = self.repo.to_thread_local();
+        let path = format!("{}{}", self.prefix, rel);
+        let options = gix::repository::blame_file::Options {
+            diff_algorithm: None,
+            ranges: Default::default(),
+            since: Some(gix::date::Time::new(self.head_time - days as i64 * 86_400, 0)),
+            rewrites: Some(gix::diff::Rewrites::default()),
+        };
+        let outcome = repo.blame_file(BStr::new(path.as_bytes()), head, options).ok()?;
+        let mut authors: HashMap<String, u32> = HashMap::new();
+        let mut commits: HashMap<ObjectId, (u32, i64)> = HashMap::new();
+        let mut lines = Vec::new();
+        for e in &outcome.entries {
+            let who = match commits.get(&e.commit_id) {
+                Some(w) => *w,
+                None => {
+                    let c = repo.find_commit(e.commit_id).ok()?;
+                    let email = c.author().ok()?.email.to_str_lossy().to_lowercase();
+                    let next = authors.len() as u32;
+                    let w = (*authors.entry(email).or_insert(next), c.time().ok()?.seconds);
+                    commits.insert(e.commit_id, w);
+                    w
+                }
+            };
+            let start = e.start_in_blamed_file as usize;
+            let end = start + e.len.get() as usize;
+            if lines.len() < end {
+                lines.resize(end, None);
+            }
+            for slot in &mut lines[start..end] {
+                *slot = Some(who);
+            }
+        }
+        Some((lines, authors.len()))
     }
 }
 
@@ -510,9 +638,46 @@ pub(crate) mod tests {
         let h = GitHistory::open(r.path(), 90, MAX_COMMITS).unwrap().unwrap();
         // The first commit counts too: a, b and c started together.
         let pairs = h.coupling(2, 10);
-        assert_eq!(pairs, vec![Coupling { a: "a.ts".into(), b: "b.ts".into(), shared: 5, degree: 100 }, Coupling { a: "a.ts".into(), b: "c.ts".into(), shared: 2, degree: 100 }]);
+        assert_eq!(pairs, vec![Coupling { a: "a.ts".into(), b: "b.ts".into(), shared: 5, degree: 100, hidden: false }, Coupling { a: "a.ts".into(), b: "c.ts".into(), shared: 2, degree: 100, hidden: false }]);
         assert_eq!(h.coupling(3, 10).len(), 1);
         assert_eq!(h.coupling(2, 1).len(), 1);
+    }
+
+    #[test]
+    fn replays_line_history_and_marks_ai_commits() {
+        let mut r = TempRepo::new();
+        let body = |tag: &str, n: usize| (0..n).map(|i| format!("value_{i} = '{tag}'\n")).collect::<String>();
+        r.write("a.py", &body("first", 12));
+        r.commit(0, "Add a\n\nCo-authored-by: Claude <noreply@anthropic.com>", "a@x.com");
+        // Half of it is rewritten two days later.
+        r.write("a.py", &(body("second", 6) + &body("first", 12)[body("first", 6).len()..]));
+        r.commit(2, "Fix a", "a@x.com");
+        r.write("a.py", &(body("second", 6) + &body("first", 12)[body("first", 6).len()..] + &body("late", 12).replace("value_", "late_")));
+        r.commit(38, "More", "b@x.com");
+        r.git(&["mv", "a.py", "b.py"]);
+        r.commit(10, "Move", "b@x.com");
+        r.write("c.py", "x = 1\n");
+        r.commit(10, "Other", "b@x.com");
+
+        let h = GitHistory::open(r.path(), 90, MAX_COMMITS).unwrap().unwrap();
+        assert_eq!(h.commits().iter().filter(|c| c.assistant == Some("Claude")).count(), 1);
+        let all = h.rewrite_rate(|_| true).unwrap();
+        assert_eq!((all.lines, all.rewritten), (30, 6));
+        let ai = |l: &Life| h.commit(l.commit).is_some_and(|c| c.assistant.is_some());
+        let mine = h.rewrite_rate(ai).unwrap();
+        assert_eq!((mine.lines, mine.rewritten, mine.rate), (12, 6, 0.5));
+        assert!(h.rewrite_rate(|l| !ai(l)).unwrap().rewritten == 0);
+        // The move kept the lines alive, and the file's numbers follow it.
+        let b = h.file_churn("b.py").unwrap();
+        assert_eq!(b.rewrite.unwrap().rewritten, 6);
+        let half = h.half_life(|_| true).unwrap();
+        assert!(!half.reached);
+        // Blame gives commit indexes that point back to the commits.
+        let blame = h.blame_lines("b.py").unwrap().unwrap();
+        assert!(blame[6..12].iter().all(|c| c.and_then(|c| h.commit(c)).is_some_and(|c| c.assistant == Some("Claude"))));
+        let (authors, n) = h.line_authors("b.py", 730).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(authors.len(), 24);
     }
 
     #[test]

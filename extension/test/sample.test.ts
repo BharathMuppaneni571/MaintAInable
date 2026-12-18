@@ -21,3 +21,12 @@ test("the sample holds no paths from the machine that made it", () => {
   const text = JSON.stringify(sample);
   assert.doesNotMatch(text, /\/home\/|\/tmp\/|\/Users\/|[A-Z]:\\\\/);
 });
+
+test("the sample shows outcome measures, with an AI-marked group to compare", () => {
+  const i = sample.insights;
+  assert.ok(i, "insights");
+  assert.ok(i.rewrite && i.rewrite.lines > 0);
+  assert.deepEqual(i.assisted?.assistants, ["Copilot"]);
+  assert.ok((i.assisted?.ai.commits ?? 0) > 0 && (i.assisted?.unmarked.commits ?? 0) > 0);
+  assert.ok(i.cost && i.cost.top.length > 0);
+});

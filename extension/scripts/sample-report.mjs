@@ -128,22 +128,25 @@ const write = (rel, text) => {
   writeFileSync(join(dir, rel), text);
 };
 let day = 0;
-const commit = (msg) => {
+const commit = (msg, trailer) => {
   day += 3;
   const date = `${1_767_225_600 + day * 86_400} +0000`;
   git("add", "-A");
-  execFileSync("git", ["commit", "-q", "-m", msg], { cwd: dir, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Sample", GIT_AUTHOR_EMAIL: "sample@example.com", GIT_COMMITTER_NAME: "Sample", GIT_COMMITTER_EMAIL: "sample@example.com", GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
+  execFileSync("git", ["commit", "-q", "-m", msg, ...(trailer ? ["-m", trailer] : [])], { cwd: dir, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Sample", GIT_AUTHOR_EMAIL: "sample@example.com", GIT_COMMITTER_NAME: "Sample", GIT_COMMITTER_EMAIL: "sample@example.com", GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
 };
 
 try {
   git("init", "-q", "-b", "main");
   for (const [rel, text] of Object.entries(files)) write(rel, text);
   commit("Start the shop");
+  write("test/cart.test.ts", `import { addItem, subtotal } from "../src/cart";\n\ntest("adds", () => expect(subtotal(addItem([], { sku: "A", price: 2, qty: 3 }))).toBe(6));\n`);
+  commit("Test the cart");
   // A few weeks of edits, mostly to pricing, so it runs hot.
   for (let i = 1; i <= 6; i++) {
     write("src/pricing.ts", files["src/pricing.ts"].replace("discount = 5;", `discount = ${5 + i};`));
     if (i % 2) write("src/checkout.ts", files["src/checkout.ts"].replace("Street is required", `Street is required (${i})`));
-    commit(`Tune member discounts (${i})`);
+    // Every other commit says an assistant helped, so the AI-marked outcome has something to compare.
+    commit(`Tune member discounts (${i})`, i % 2 ? undefined : "Assisted-by: GitHub Copilot");
   }
   // Uncommitted work: a new refund function (needs a refactor), a bigger
   // orderStatus (needs a review) and a small formatter (passes).

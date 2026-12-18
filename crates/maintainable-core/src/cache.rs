@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 use crate::extract::FileExtract;
 
 const FILE_NAME: &str = "extract-cache-v1.json";
+/// Changes whenever the extract gains fields, so old entries miss even
+/// though the version number stays the same.
+const FORMAT: &str = "extract-2";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Stored {
@@ -37,7 +40,7 @@ pub struct Cache {
 /// Cache key for one file's content.
 pub fn key(lang: &str, settings_hash: &str, content: &[u8]) -> String {
     let mut h = blake3::Hasher::new();
-    for part in [crate::VERSION, crate::lang::GRAMMAR_SET, settings_hash, lang] {
+    for part in [crate::VERSION, FORMAT, crate::lang::GRAMMAR_SET, settings_hash, lang] {
         h.update(part.as_bytes());
         h.update(&[0]);
     }

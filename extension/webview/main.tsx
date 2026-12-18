@@ -4,6 +4,7 @@ import type { ToWebview, RunStatus } from "../src/messages.ts";
 import type { Band, Report } from "../src/report.ts";
 import { Changes } from "./components/Changes.tsx";
 import { Checks } from "./components/Checks.tsx";
+import { Insights } from "./components/Insights.tsx";
 import { Drawer, type Selection } from "./components/Drawer.tsx";
 import { Header } from "./components/Header.tsx";
 import { BandBar } from "./components/BandBar.tsx";
@@ -86,6 +87,7 @@ function App() {
       <Header report={report} status={status} history={history} sample={sample} />
       {report.changes && <Changes changes={report.changes} coupling={report.coupling} onSelect={setSelection} />}
       {report.issues && <Checks issues={report.issues} />}
+      {report.insights && <Insights insights={report.insights} onSelect={setSelection} />}
       <section class="panel explore" aria-label="Explore">
         <ExploreHead tab={tab} onTab={setTab} />
         <BandBar report={report} selected={bands} onToggle={toggleBand} />

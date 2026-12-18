@@ -3,6 +3,7 @@ import type { ChangedFunction, FileReport, FunctionReport, HistoryPoint, Increme
 import type { ToWebview } from "../../src/messages.ts";
 import { partnersOf } from "../../src/coupling.ts";
 import { checkInfo } from "../../src/checks.ts";
+import { aboutMinutes, knowledgeLabel, percent } from "../../src/insights.ts";
 import { CAPS, limitsFor, linePoints, metricLevel, verdictRows, type MetricKey } from "../data.ts";
 import { vscode } from "../vscode.ts";
 import { Deltas } from "./Changes.tsx";
@@ -71,7 +72,7 @@ function Content({ report, sample, selection, onSelect }: { report: Report; samp
   }
   const change = report.changes?.functions.find((c) => c.id === selection.id);
   const found = findFunction(report, selection.id);
-  if (selection.kind === "change" && change) return <ChangeDetail change={change} fn={found?.fn} preset={report.preset} sample={sample} onSelect={onSelect} />;
+  if (selection.kind === "change" && change) return <ChangeDetail change={change} fn={found?.fn} report={report} preset={report.preset} sample={sample} onSelect={onSelect} />;
   if (found)
     return (
       <FunctionDetail
@@ -146,6 +147,7 @@ function FunctionDetail({
       )}
       {fn.ignored && <p class="d-note">Left as is on purpose: {fn.ignored}</p>}
       {fn.reasons.length > 0 && <Reasons reasons={fn.reasons} />}
+      <FunctionFacts reading={fn.readingSeconds} knowledge={fn.knowledge} />
       <MetricGrid metrics={fn.metrics} />
       {!sample && <ComplexityHistory id={fn.id} now={fn.metrics.cognitive} limit={limitsFor(preset).cognitive.review} />}
       <Increments increments={fn.increments} total={fn.metrics.cognitive} />
@@ -167,7 +169,21 @@ function FunctionDetail({
   );
 }
 
-function ChangeDetail({ change, fn, preset, sample, onSelect }: { change: ChangedFunction; fn?: FunctionReport; preset?: Preset; sample: boolean; onSelect: (s: Selection) => void }) {
+function ChangeDetail({
+  change,
+  fn,
+  report,
+  preset,
+  sample,
+  onSelect,
+}: {
+  change: ChangedFunction;
+  fn?: FunctionReport;
+  report: Report;
+  preset?: Preset;
+  sample: boolean;
+  onSelect: (s: Selection) => void;
+}) {
   const rows = verdictRows(change, preset);
   return (
     <>
@@ -179,6 +195,13 @@ function ChangeDetail({ change, fn, preset, sample, onSelect }: { change: Change
         {fn && <span class="subtle">Risk {fn.risk} of 100</span>}
       </div>
       {change.reasons.length > 0 ? <Reasons reasons={change.reasons} /> : <p class="d-note">Within every limit for new code.</p>}
+      {change.reviewSeconds ? (
+        <p class="d-fact">
+          <span class="d-fact-k">Review</span> {aboutMinutes(change.reviewSeconds)} for {change.changedLines ?? 0} changed {change.changedLines === 1 ? "line" : "lines"}{" "}
+          <span class="estimate">estimate</span>
+        </p>
+      ) : null}
+      <Drift id={change.id} report={report} onSelect={onSelect} />
       {rows.length > 0 ? (
         <VerdictTable rows={rows} showBefore={change.before !== undefined} />
       ) : (
@@ -239,6 +262,7 @@ function FileDetail({ file, report, onSelect }: { file: FileReport; report: Repo
       {file.churn && file.churn.commits > 0 && (
         <p class="d-note">
           {file.churn.commits} commits by {file.churn.authors} {file.churn.authors === 1 ? "author" : "authors"} recently, +{file.churn.added} −{file.churn.deleted} lines.
+          {file.churn.rewrite && ` ${percent(file.churn.rewrite.rate)} of new lines were redone within ${file.churn.rewrite.days} days.`}
         </p>
       )}
       <section class="d-section">
@@ -264,6 +288,11 @@ function FileDetail({ file, report, onSelect }: { file: FileReport; report: Repo
               <li key={p.path}>
                 <button class="row-button" onClick={() => onSelect({ kind: "file", path: p.path })} title={p.path}>
                   <span class="fn-name">{p.path.split("/").pop()}</span>
+                  {p.hidden && (
+                    <span class="tag tag-warn" title="Neither file imports or names the other, so nothing in the code explains why they change together">
+                      hidden
+                    </span>
+                  )}
                   <span class="subtle">
                     {p.shared} shared commits · {p.degree}%
                   </span>
@@ -290,6 +319,46 @@ function FileDetail({ file, report, onSelect }: { file: FileReport; report: Repo
         </Button>
       </div>
     </>
+  );
+}
+
+/** Reading time and how many people know the function. Both are rough: one is an estimate, the other counts only. */
+function FunctionFacts({ reading, knowledge }: { reading?: number; knowledge?: FunctionReport["knowledge"] }) {
+  const read = reading ? aboutMinutes(reading) : undefined;
+  const known = knowledgeLabel(knowledge);
+  if (!read && !known) return null;
+  return (
+    <div class="d-facts">
+      {read && (
+        <p class="d-fact">
+          <span class="d-fact-k">To read</span> {read} <span class="estimate">estimate</span>
+        </p>
+      )}
+      {known && (
+        <p class="d-fact">
+          <span class="d-fact-k">Changed by</span> {known}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A near-copy of this function that didn't get the same change. */
+function Drift({ id, report, onSelect }: { id: string; report: Report; onSelect: (s: Selection) => void }) {
+  const d = report.insights?.drifted?.find((x) => x.id === id);
+  if (!d) return null;
+  return (
+    <section class="d-section">
+      <h3 class="d-h">Its copy didn't change</h3>
+      <button class="similar" onClick={() => onSelect({ kind: "function", id: d.twinId })}>
+        <span class="similar-pct">{Math.round(d.now * 100)}%</span>
+        <span>
+          <span class="fn-name">{d.twinName}</span>
+          <span class="subtle block">{d.twinPath}</span>
+        </span>
+      </button>
+      <p class="d-note">These were {Math.round(d.before * 100)}% alike before this change. If this was a fix, the copy may need it too.</p>
+    </section>
   );
 }
 

@@ -259,6 +259,8 @@ mod tests {
                 metrics: Default::default(),
                 increments: vec![],
                 fingerprints: vec![],
+                short_names: 0,
+                magic_numbers: 0,
             };
             let ids = vec!["id".to_string()];
             let file = File {

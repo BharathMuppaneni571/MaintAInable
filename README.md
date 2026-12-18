@@ -19,6 +19,13 @@ GitHub Action. Both run entirely on your computer.
 - **Branches** (cyclomatic complexity), **nesting depth**, **length** and **parameters**.
 - **Recent changes** from git history: busy code that is also complex is the riskiest.
 - **Near-copies**: new code that duplicates a function already in the project.
+- **Outcomes** from git history: how much new code was rewritten within two
+  weeks, how long lines last, commits marked as AI-assisted next to unmarked
+  ones (never called human), changed functions whose test didn't change,
+  review and reading time (estimates), complexity cost, how many risky
+  functions only one person changed (counts only), near-copies that drifted
+  apart and files that change together with no link in the code. They are in
+  the `insights` part of the JSON report.
 
 Languages: TypeScript, JavaScript (including JSX and TSX), Python, Rust, Go, Java and C#.
 

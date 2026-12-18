@@ -58,6 +58,24 @@ Everything else is a **Pass**. Very short functions are never called copies, and
 
 **Presets** move these limits. `relaxed` allows a bit more, `strict` allows less, and `balanced` is the default. Pick one with **MaintAInable: Choose How Strict Verdicts Are**, or set it per project in `.maintainable.toml`.
 
+## Outcomes
+
+The **Outcomes** panel shows what happened to your code after it was written, read from your local git history on this computer. Each measure appears only when there is enough history for it.
+
+| Measure | What it tells you |
+| --- | --- |
+| **Rewritten soon after** | The share of new lines that were changed or deleted again within 14 days. A high share means code often had to be redone. |
+| **Line half-life** | How many days half of the lines last before they are changed or deleted. Needs at least two weeks of history. |
+| **AI-marked commits** | Commits whose message names an AI assistant (for example an `Assisted-by:` or `Co-authored-by:` line), next to all the others: how much of each was rewritten, and how many of their functions are over a limit. The others are called **unmarked**, never human, because nothing says who wrote them. |
+| **Changed without a test** | Changed functions whose test didn't change too, or that no test mentions. |
+| **Review time** | A rough estimate of the minutes to review your changes, from their size and the complexity they add. It is labelled as an estimate. |
+| **Complexity cost** | Cognitive complexity times recent commits, summed. Complex code that keeps changing costs most, and the costliest functions are listed. |
+| **Known by one person** | How many risky functions only one person changed in the last two years. Counts only: nobody is named or ranked. |
+| **Copies that drifted** | Near-copies where you changed one and not its twin. If it was a fix, the twin may need it too. |
+| **Hidden coupling** | Files that keep changing together though neither imports or names the other. Their partners are tagged **hidden** in the file details. |
+
+A function's details also show **about how long it takes to read** (an estimate, from its length, complexity, nesting, short names and unexplained numbers) and how many people changed it lately.
+
 ## Other checks
 
 These run across the project with the rest of the analysis and appear in the **Other checks** panel, the dashboard and the Problems panel. Each can be turned off in Settings or in `.maintainable.toml`.

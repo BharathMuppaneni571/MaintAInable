@@ -137,6 +137,8 @@ mod tests {
             metrics: Default::default(),
             increments: vec![],
             fingerprints: vec![],
+            short_names: 0,
+            magic_numbers: 0,
         }
     }
 
@@ -168,6 +170,8 @@ mod tests {
             similar_to: None,
             increments: vec![],
             ignored: None,
+            changed_lines: 0,
+            review_seconds: 0,
         };
         let mut out = Vec::new();
         check(&file, &Text::new(src), &words, &[&changed], &mut out);

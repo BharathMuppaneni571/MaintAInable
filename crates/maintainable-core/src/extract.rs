@@ -31,6 +31,13 @@ pub struct ExtractedFunction {
     pub increments: Vec<Increment>,
     /// Winnowing fingerprints of the normalized token stream (near-duplicate check).
     pub fingerprints: Vec<u64>,
+    /// Distinct names of two characters or fewer, not counting the usual
+    /// ones like `i` or `id`. Feeds the reading-time estimate.
+    #[serde(default)]
+    pub short_names: u32,
+    /// Number literals other than 0, 1 and 2.
+    #[serde(default)]
+    pub magic_numbers: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -309,6 +316,8 @@ struct Walker<'a> {
     increments: Vec<Increment>,
     lines: HashSet<u32>,
     tokens: Vec<u64>,
+    short_names: HashSet<String>,
+    magic_numbers: u32,
 }
 
 impl<'a> Walker<'a> {
@@ -326,6 +335,8 @@ impl<'a> Walker<'a> {
             increments: Vec::new(),
             lines: HashSet::new(),
             tokens: Vec::new(),
+            short_names: HashSet::new(),
+            magic_numbers: 0,
         }
     }
 
@@ -344,6 +355,8 @@ impl<'a> Walker<'a> {
             },
             increments: self.increments,
             fingerprints: crate::dup::fingerprints(&self.tokens),
+            short_names: self.short_names.len() as u32,
+            magic_numbers: self.magic_numbers,
         }
     }
 
@@ -621,7 +634,35 @@ impl<'a> Walker<'a> {
             Ok(text) if in_jsx => self.tokens.push(text_hash(text)),
             _ => self.tokens.push(token_hash(node.kind())),
         }
+        let kind = node.kind();
+        if let Ok(text) = node.utf8_text(self.src) {
+            if kind.contains("identifier") && !in_jsx && is_short_name(text) {
+                self.short_names.insert(text.to_string());
+            } else if is_number_kind(kind) && is_magic(text) {
+                self.magic_numbers += 1;
+            }
+        }
     }
+}
+
+/// Short names everyone reads at a glance.
+const USUAL_SHORT_NAMES: &[&str] = &[
+    "i", "j", "k", "n", "x", "y", "z", "id", "ok", "_", "db", "io", "fs", "os", "ui", "fn", "rx", "tx", "el", "e", "err", "it", "re", "$",
+];
+
+fn is_short_name(text: &str) -> bool {
+    text.chars().count() <= 2 && !USUAL_SHORT_NAMES.contains(&text)
+}
+
+fn is_number_kind(kind: &str) -> bool {
+    !kind.contains("char") && (kind.contains("number") || kind.contains("integer") || kind.contains("float") || kind.ends_with("int_literal"))
+}
+
+/// A number literal that isn't 0, 1 or 2, so its meaning needs a name.
+fn is_magic(text: &str) -> bool {
+    let digits: String = text.chars().filter(|c| *c != '_').collect();
+    let trimmed = digits.trim_end_matches(|c: char| c.is_ascii_alphabetic() && c != 'e' && c != 'E');
+    !matches!(trimmed.parse::<f64>(), Ok(v) if v == 0.0 || v == 1.0 || v == 2.0)
 }
 
 fn has_label(node: Node) -> bool {

@@ -314,3 +314,43 @@ function unused() {
     let s = relaxed.changes.as_ref().unwrap().functions.iter().find(|f| f.name == "s").unwrap();
     assert_eq!(s.verdict, Verdict::Review, "the folder rule beats the project preset");
 }
+
+#[test]
+fn outcome_measures() {
+    let mut r = TempRepo::new();
+    r.write("src/invoice.ts", INVOICE);
+    r.write("src/receipt.ts", &INVOICE.replace("formatInvoice", "formatReceipt").replace("lines", "rows"));
+    r.write("test/invoice.test.ts", "import { formatInvoice } from '../src/invoice';\nformatInvoice({ items: [] }, 'EUR');\n");
+    r.write("src/config.ts", "export const timeout = 1;\n");
+    r.write("src/flags.ts", "export const beta = 1;\n");
+    r.commit(0, "Add invoices\n\nCo-authored-by: Claude <noreply@anthropic.com>");
+    for i in 2..=4 {
+        r.write("src/config.ts", &format!("export const timeout = {i};\n"));
+        r.write("src/flags.ts", &format!("export const beta = {i};\n"));
+        r.commit(1, "Tune");
+    }
+    // Edit one of the two copies and leave the other, and its test, alone.
+    r.write("src/invoice.ts", &INVOICE.replace("  return lines.join", "  lines.push(\"Paid\");\n  return lines.join"));
+
+    let report = run(Options { root: r.path().into(), changes: Some(None), ..Default::default() });
+    let insights = report.insights.expect("insights");
+    let drift = &insights.drifted;
+    assert_eq!(drift.len(), 1, "{drift:#?}");
+    assert_eq!((drift[0].name.as_str(), drift[0].twin_path.as_str()), ("formatInvoice", "src/receipt.ts"));
+    assert!(drift[0].before >= drift[0].now);
+    let tests = insights.tests.expect("tests");
+    assert_eq!((tests.changed, tests.test_changed, tests.test_unchanged, tests.no_test), (1, 0, 1, 0));
+    let review = insights.review.expect("review");
+    assert!(review.minutes >= 1 && review.lines >= 1, "{review:?}");
+    assert_eq!(insights.hidden_coupling, 1);
+    assert!(report.coupling.iter().any(|c| c.hidden && c.a == "src/config.ts" && c.b == "src/flags.ts"));
+    let assisted = insights.assisted.expect("assisted");
+    assert_eq!((assisted.ai.commits, assisted.unmarked.commits), (1, 3));
+    assert_eq!(assisted.assistants, ["Claude"]);
+    assert!(assisted.ai.functions >= 2, "{assisted:?}");
+    let invoice = report.files.iter().flat_map(|f| &f.functions).find(|f| f.name == "formatInvoice").unwrap();
+    assert!(invoice.reading_seconds > 30, "{}", invoice.reading_seconds);
+    // Without a changes check there is nothing to review or follow.
+    let plain = run(Options { root: r.path().into(), ..Default::default() }).insights.unwrap();
+    assert!(plain.review.is_none() && plain.tests.is_none() && plain.drifted.is_empty());
+}

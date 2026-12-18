@@ -12,7 +12,7 @@ use crate::config::Preset;
 use crate::dup;
 use crate::extract::{self, ExtractedFunction, FileExtract};
 use crate::lang::LangSpec;
-use crate::report::{ChangeStatus, ChangeSummary, ChangedFunction, Changes, Metrics, SimilarTo, Verdict};
+use crate::report::{ChangeStatus, ChangeSummary, ChangedFunction, Changes, DriftedCopy, Metrics, SimilarTo, Verdict};
 
 /// The limits new code is judged on. Refactor when a `refactor_*` limit is
 /// exceeded; review when a `review_*` value is reached.
@@ -269,7 +269,79 @@ fn is_top_level(f: &ExtractedFunction) -> bool {
     f.qualified_name == extract::TOP_LEVEL
 }
 
-pub fn compute(git: &GitHistory, base_spec: Option<&str>, files: &[CurrentFile]) -> anyhow::Result<Changes> {
+/// What changes mode found, with what the outcome measures need from it.
+#[derive(Debug)]
+pub struct Computed {
+    pub changes: Changes,
+    /// Near-copies before the change whose twin stayed the same.
+    pub drifted: Vec<DriftedCopy>,
+    /// Paths that differ from the base, new files included.
+    pub changed_files: Vec<String>,
+}
+
+/// A changed function that was a near-copy of `twin` before the change.
+struct Drift {
+    /// Index in the list of changed functions.
+    at: usize,
+    /// Its place, and its twin's, in the near-copy index.
+    me: usize,
+    twin: usize,
+    before: f64,
+}
+
+/// The near-copy a changed function had before the change, if any.
+fn twin_before(index: &dup::Index, now: &ExtractedFunction, prev: &ExtractedFunction, me: usize, limit: f64) -> Option<(usize, f64)> {
+    if is_top_level(now) || now.metrics.sloc < SIMILAR_MIN_SLOC {
+        return None;
+    }
+    index.best_match(&prev.fingerprints, me).filter(|m| m.1 >= limit)
+}
+
+/// Copies that drifted: the twin from before the change didn't change too.
+fn drifted_copies(drift: &[Drift], owners: &[(usize, usize)], prints: &[&[u64]], files: &[CurrentFile], out: &[ChangedFunction]) -> Vec<DriftedCopy> {
+    let changed: std::collections::HashSet<&str> = out.iter().map(|c| c.id.as_str()).collect();
+    let mut found: Vec<DriftedCopy> = drift
+        .iter()
+        .filter_map(|d| {
+            let (tfi, ti) = owners[d.twin];
+            let other = &files[tfi];
+            if changed.contains(other.ids[ti].as_str()) {
+                return None;
+            }
+            let c = &out[d.at];
+            Some(DriftedCopy {
+                id: c.id.clone(),
+                path: c.path.clone(),
+                name: c.qualified_name.clone(),
+                twin_id: other.ids[ti].clone(),
+                twin_path: other.rel.to_string(),
+                twin_name: other.extract.functions[ti].qualified_name.clone(),
+                before: (d.before * 100.0).round() / 100.0,
+                now: (dup::similarity(prints[d.me], prints[d.twin]) * 100.0).round() / 100.0,
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| a.now.total_cmp(&b.now).then(a.path.cmp(&b.path)));
+    found
+}
+
+/// Lines with something other than spaces on them.
+fn lines_with_code(text: &[u8]) -> u32 {
+    text.split(|&b| b == b'\n').filter(|l| l.iter().any(|b| !b.is_ascii_whitespace())).count() as u32
+}
+
+/// Lines added plus lines deleted between two texts.
+fn lines_changed(old: &[u8], new: &[u8]) -> u32 {
+    let (old, new) = (String::from_utf8_lossy(old), String::from_utf8_lossy(new));
+    similar::TextDiff::from_lines(old.as_ref(), new.as_ref())
+        .ops()
+        .iter()
+        .filter(|op| !matches!(op, similar::DiffOp::Equal { .. }))
+        .map(|op| (op.old_range().len() + op.new_range().len()) as u32)
+        .sum()
+}
+
+pub fn compute(git: &GitHistory, base_spec: Option<&str>, files: &[CurrentFile]) -> anyhow::Result<Computed> {
     let base = git.resolve_base(base_spec)?;
     let base_label = base_spec.unwrap_or("HEAD").to_string();
 
@@ -290,6 +362,8 @@ pub fn compute(git: &GitHistory, base_spec: Option<&str>, files: &[CurrentFile])
 
     let mut out = Vec::new();
     let mut files_touched = 0u32;
+    let mut changed_files = Vec::new();
+    let mut drift: Vec<Drift> = Vec::new();
     for (fi, file) in files.iter().enumerate() {
         let old = match base {
             Some(b) => git.blob_at(b, file.rel),
@@ -300,6 +374,7 @@ pub fn compute(git: &GitHistory, base_spec: Option<&str>, files: &[CurrentFile])
                 continue; // byte-for-byte unchanged
             }
         }
+        changed_files.push(file.rel.to_string());
         let before: Option<(FileExtract, &[u8])> = match &old {
             Some((_, data)) => Some((extract::extract(file.lang, data)?, data.as_slice())),
             None => None,
@@ -311,17 +386,22 @@ pub fn compute(git: &GitHistory, base_spec: Option<&str>, files: &[CurrentFile])
 
         let mut any = false;
         for (i, (f, key)) in file.extract.functions.iter().zip(keyed(&file.extract.functions)).enumerate() {
-            let (status, prev) = match (&before, before_by_key.get(&key)) {
+            let now_text = function_text(file.content, f);
+            let me = position[&(fi, i)];
+            let (status, prev, changed_lines) = match (&before, before_by_key.get(&key)) {
                 (Some((_, old_src)), Some(prev)) => {
-                    if function_text(file.content, f) == function_text(old_src, prev) {
+                    let old_text = function_text(old_src, prev);
+                    if now_text == old_text {
                         continue;
                     }
-                    (ChangeStatus::Changed, Some(prev.metrics))
+                    if let Some((twin, sim)) = twin_before(&index, f, prev, me, Limits::of(file.preset).review_similarity) {
+                        drift.push(Drift { at: out.len(), me, twin, before: sim });
+                    }
+                    (ChangeStatus::Changed, Some(prev.metrics), lines_changed(&old_text, &now_text))
                 }
-                _ => (ChangeStatus::New, None),
+                _ => (ChangeStatus::New, None, lines_with_code(&now_text)),
             };
             any = true;
-            let me = position[&(fi, i)];
             let similar = index.best_match(prints[me], me).map(|(j, sim)| {
                 let (ofi, oi) = owners[j];
                 let other = &files[ofi];
@@ -354,12 +434,16 @@ pub fn compute(git: &GitHistory, base_spec: Option<&str>, files: &[CurrentFile])
                     .map(|(sim, id, path, name)| SimilarTo { id, path, name, similarity: (sim * 100.0).round() / 100.0 }),
                 increments: f.increments.clone(),
                 ignored: crate::checks::ignore_reason(file.content, f.range.start_line),
+                changed_lines,
+                review_seconds: crate::insights::review_seconds(changed_lines, &f.metrics, prev.as_ref()),
             });
         }
         if any {
             files_touched += 1;
         }
     }
+
+    let drifted = drifted_copies(&drift, &owners, &prints, files, &out);
 
     // Worst first, then by place in the code.
     let rank = |v: Verdict| match v {
@@ -383,7 +467,11 @@ pub fn compute(git: &GitHistory, base_spec: Option<&str>, files: &[CurrentFile])
             Verdict::Pass => summary.pass += 1,
         }
     }
-    Ok(Changes { base: base_label, base_commit: base.map(GitHistory::short_id), summary, functions: out })
+    Ok(Computed {
+        changes: Changes { base: base_label, base_commit: base.map(GitHistory::short_id), summary, functions: out },
+        drifted,
+        changed_files,
+    })
 }
 
 #[cfg(test)]
