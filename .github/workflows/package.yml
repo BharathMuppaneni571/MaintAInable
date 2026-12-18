@@ -1,7 +1,7 @@
 # Builds one .vsix per platform, each with the analyzer inside, so the
-# extension works offline from the first start. Runs only by hand or on a
-# version tag, and publishes nothing: the packages are kept as workflow
-# artifacts for download.
+# extension works offline from the first start. Runs by hand or on a version
+# tag; the packages are kept as workflow artifacts. A version tag also
+# publishes them to the Marketplace (needs the VSCE_PAT repo secret).
 name: Package
 
 on:
@@ -88,3 +88,21 @@ jobs:
           name: maintainable-${{ matrix.target }}
           path: extension/maintainable-*.vsix
           if-no-files-found: error
+
+  # Only a version tag publishes, and only once all six packages built and passed.
+  publish:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: maintainable-*
+          merge-multiple: true
+      - name: Publish to the Marketplace
+        run: npx --yes @vscode/vsce publish --packagePath maintainable-*.vsix
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
