@@ -74,8 +74,28 @@ maintainable analyze .
 ```
 
 Useful options: `--json report.json` writes the full report, `--no-git`
-ignores history, `--window 30` changes how many days of history count, and
-`--all` lists functions that pass too.
+ignores history, `--window 30` changes how many days of history count,
+`--all` lists functions that pass too, and `--sarif report.sarif` writes the
+findings for GitHub code scanning and other SARIF tools.
+
+More commands, all offline:
+
+```sh
+# Save what is already wrong, so CI fails only on new problems
+maintainable baseline . --out .maintainable-baseline.json
+maintainable check . --base main --baseline .maintainable-baseline.json
+
+# A README badge with the project's health, made on your computer
+maintainable badge . --out maintainable-badge.svg
+
+# Let an AI agent check its own work (Model Context Protocol, over stdio)
+maintainable mcp .
+```
+
+For the MCP server, add it to your agent's MCP settings as a command:
+`maintainable mcp /path/to/project`. It offers three tools: `check_changes`,
+`check_file` and `project_health`. It reads only the project and sends
+nothing anywhere.
 
 ### The VS Code extension
 
@@ -91,6 +111,13 @@ exclude = ["generated/**", "legacy/**"]  # on top of .gitignore and the defaults
 window-days = 90                          # days of history that count as recent
 max-file-kb = 1024                        # skip files larger than this
 blame-limit = 1000                        # files that get per-function history
+
+# Optional caps on new problems per folder, for `maintainable check`
+[[budget]]
+path = "src/payments"
+refactor = 0      # no new Refactor here
+review = 2        # at most two new Review
+warnings = 0      # no new warnings from the extra checks
 ```
 
 Presets, per-folder rules and the extra checks are covered in the

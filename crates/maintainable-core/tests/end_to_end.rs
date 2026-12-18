@@ -354,3 +354,36 @@ fn outcome_measures() {
     let plain = run(Options { root: r.path().into(), ..Default::default() }).insights.unwrap();
     assert!(plain.review.is_none() && plain.tests.is_none() && plain.drifted.is_empty());
 }
+
+#[test]
+fn a_baseline_lets_only_new_problems_fail() {
+    use maintainable_core::baseline::{self, Budget, New};
+    use maintainable_core::changes::Limits;
+    use maintainable_core::config::Preset;
+
+    const DEEP: &str = "export function old(a, b, c) {\n  for (const x of a) {\n    if (x) {\n      for (const y of b) {\n        if (y) {\n          while (c) {\n            if (x && y) { c--; } else if (x || y) { c++; } else { break; }\n          }\n        }\n      }\n    }\n  }\n}\n";
+    let mut r = TempRepo::new();
+    r.write("src/legacy.ts", DEEP);
+    r.commit(0, "base");
+    let opts = |changes| Options { root: r.path().to_path_buf(), window_days: None, no_git: false, threads: 1, cache_dir: None, changes, preset: None };
+    let before = run(opts(None));
+    let b = baseline::take(&before, |_| Limits::of(Preset::Balanced));
+    assert_eq!(b.kind, baseline::KIND);
+    assert!(b.functions.values().any(|v| *v == Verdict::Refactor), "the old function is over the limits: {:?}", b.functions);
+
+    // Touch the old function without making it worse, and add a new deep one.
+    r.write("src/legacy.ts", &DEEP.replace("c--", "c -= 1"));
+    r.write("src/fresh.ts", &DEEP.replace("old", "fresh"));
+    let after = run(opts(Some(None)));
+    let issues: Vec<_> = after.issues.iter().collect();
+
+    let without = New::find(&after, &issues, None);
+    assert_eq!(without.refactor.len(), 2);
+    let with = New::find(&after, &issues, Some(&b));
+    assert_eq!(with.refactor.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["fresh"]);
+    assert!(with.known >= 1);
+
+    let budget = |refactor| Budget { path: "src".into(), refactor: Some(refactor), review: None, warnings: None };
+    assert!(with.over_budgets(&[budget(1)]).unwrap().is_empty());
+    assert_eq!(with.over_budgets(&[budget(0)]).unwrap(), ["1 new Refactor in src (budget 0)"]);
+}

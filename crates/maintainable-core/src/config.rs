@@ -155,6 +155,8 @@ pub struct Config {
     pub checks: Checks,
     /// Different settings for some folders.
     pub folder: Vec<FolderRule>,
+    /// Caps on new problems per folder, for `maintainable check`.
+    pub budget: Vec<crate::baseline::Budget>,
 }
 
 impl Default for Config {
@@ -168,6 +170,7 @@ impl Default for Config {
             preset: Preset::Balanced,
             checks: Checks::default(),
             folder: Vec::new(),
+            budget: Vec::new(),
         }
     }
 }

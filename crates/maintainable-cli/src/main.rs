@@ -10,10 +10,15 @@ use std::sync::Arc;
 
 use clap::{Parser, Subcommand, ValueEnum};
 
+mod badge;
 mod hook;
 mod markdown;
+mod mcp;
+mod sarif;
 use maintainable_core::analyze::{self, Options, Progress};
-use maintainable_core::config::Preset;
+use maintainable_core::baseline::{self, Baseline};
+use maintainable_core::changes::Limits;
+use maintainable_core::config::{Config, Preset, Rules};
 use maintainable_core::report::{Band, ChangeStatus, Issue, Report, Severity, Verdict};
 
 #[derive(Parser)]
@@ -106,6 +111,9 @@ enum Command {
         /// List functions that pass too.
         #[arg(long)]
         all: bool,
+        /// Write the findings as SARIF to this file, for code scanning tools.
+        #[arg(long)]
+        sarif: Option<PathBuf>,
         #[command(flatten)]
         common: Common,
     },
@@ -132,6 +140,9 @@ enum Command {
         /// List functions that pass too.
         #[arg(long)]
         all: bool,
+        /// Write the verdicts and findings as SARIF to this file.
+        #[arg(long)]
+        sarif: Option<PathBuf>,
         #[command(flatten)]
         common: Common,
     },
@@ -157,14 +168,43 @@ enum Command {
         path: PathBuf,
         #[arg(long)]
         base: Option<String>,
-        /// A previous report; fail if project health is now lower.
+        /// A file from `maintainable baseline` (only new problems fail), or an older report (fail if health is lower).
         #[arg(long)]
         baseline: Option<PathBuf>,
         /// Also fail on Review verdicts and on warnings from the extra checks in changed files.
         #[arg(long)]
         strict: bool,
+        /// Write the verdicts and findings as SARIF to this file.
+        #[arg(long)]
+        sarif: Option<PathBuf>,
         #[command(flatten)]
         common: Common,
+    },
+    /// Save what is already wrong today, so `check --baseline` fails only on new problems.
+    Baseline {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        #[arg(long, default_value = ".maintainable-baseline.json")]
+        out: PathBuf,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Write a README badge with the project's health, as an SVG file. Made locally, no online service.
+    Badge {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        #[arg(long, default_value = "maintainable-badge.svg")]
+        out: PathBuf,
+        /// Take the health from this report instead of analyzing again.
+        #[arg(long)]
+        report: Option<PathBuf>,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Serve the checks to AI agents over the Model Context Protocol, on stdin and stdout. Nothing leaves this computer.
+    Mcp {
+        #[arg(default_value = ".")]
+        path: PathBuf,
     },
 }
 
@@ -439,14 +479,16 @@ fn main() -> ExitCode {
 fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
     let s = Style::stdout();
     match cli.command {
-        Command::Analyze { path, json, top, changes, base, all, common } => {
+        Command::Analyze { path, json, top, changes, base, all, sarif, common } => {
             let changes = (changes || base.is_some()).then_some(base);
             let report = run_analysis(&path, &common, changes)?;
-            match &json {
-                Some(target) => write_json(target, &report)?,
-                None => {}
+            if let Some(target) = &json {
+                write_json(target, &report)?;
             }
-            if json.as_deref() != Some(Path::new("-")) {
+            if let Some(target) = &sarif {
+                write_json(target, &sarif::sarif(&report))?;
+            }
+            if !to_stdout(&json) && !to_stdout(&sarif) {
                 print_summary(&report, top, &s);
                 if report.changes.is_some() {
                     println!();
@@ -456,37 +498,8 @@ fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Command::File { file, report, json } => {
-            let project: Option<Report> = match report {
-                Some(p) => Some(serde_json::from_slice(&std::fs::read(&p).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?)?),
-                None => None,
-            };
-            let fr = analyze::analyze_file(&file, project.as_ref())?;
-            match &json {
-                Some(target) => write_json(target, &fr)?,
-                None => {
-                    println!("{}  {}", s.bold(&fr.path), s.band(fr.band, &format!("risk {}", fr.risk)));
-                    for f in &fr.functions {
-                        let m = &f.metrics;
-                        println!(
-                            "  {}  {}  {}",
-                            s.band(f.band, &format!("{:>3}", f.risk)),
-                            f.qualified_name,
-                            s.dim(&format!(
-                                "line {} · cognitive {} · branches {} · nesting {} · {} lines",
-                                f.range.start_line + 1,
-                                m.cognitive,
-                                m.cyclomatic,
-                                m.nesting,
-                                m.sloc
-                            ))
-                        );
-                    }
-                }
-            }
-            Ok(ExitCode::SUCCESS)
-        }
-        Command::Changes { path, base, json, markdown, all, common } => {
+        Command::File { file, report, json } => file_command(&file, report, json, &s),
+        Command::Changes { path, base, json, markdown, all, sarif, common } => {
             let report = run_analysis(&path, &common, Some(base))?;
             need_changes(&report)?;
             if let Some(target) = &json {
@@ -495,8 +508,11 @@ fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             if let Some(target) = &markdown {
                 write_text(target, &markdown::changes(&report))?;
             }
-            let to_stdout = |t: &Option<PathBuf>| t.as_deref() == Some(Path::new("-"));
-            if !to_stdout(&json) && !to_stdout(&markdown) && (json.is_none() || markdown.is_some()) {
+            if let Some(target) = &sarif {
+                write_json(target, &sarif::sarif(&report))?;
+            }
+            let quiet = to_stdout(&json) || to_stdout(&markdown) || to_stdout(&sarif) || (json.is_some() && markdown.is_none());
+            if !quiet {
                 print_changes(&report, &s, all);
                 print_issues(&change_issues(&report), &s, if all { usize::MAX } else { 15 });
             }
@@ -508,65 +524,171 @@ fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             write_json(Path::new("-"), &serde_json::json!({ "id": id, "points": list }))?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Hook { action } => {
-            match action {
-                HookAction::Install { path, strict } => {
-                    let binary = std::env::current_exe()?;
-                    let hook = hook::install(&path, &binary, strict)?;
-                    println!("Installed the pre-commit check at {}.", hook.display());
-                    println!("Skip it once with: git commit --no-verify");
-                }
-                HookAction::Uninstall { path } => {
-                    if hook::uninstall(&path)? {
-                        println!("Removed the pre-commit check.");
-                    } else {
-                        println!("There was no pre-commit check to remove.");
-                    }
-                }
-            }
-            Ok(ExitCode::SUCCESS)
-        }
+        Command::Hook { action } => hook_command(action),
         Command::Check { .. } if std::env::var_os("MAINTAINABLE_SKIP").is_some_and(|v| v == "1") => {
             println!("MaintAInable check skipped (MAINTAINABLE_SKIP=1).");
             Ok(ExitCode::SUCCESS)
         }
-        Command::Check { path, base, baseline, strict, common } => {
-            let report = run_analysis(&path, &common, Some(base))?;
-            need_changes(&report)?;
-            print_changes(&report, &s, false);
-            let issues = change_issues(&report);
-            print_issues(&issues, &s, 15);
-            let c = report.changes.as_ref().expect("changes requested");
-            let mut failed = Vec::new();
-            if c.summary.refactor > 0 {
-                failed.push(format!("{} to refactor", plural(c.summary.refactor, "function needs", "functions need")));
+        Command::Check { path, base, baseline, strict, sarif, common } => check_command(&path, base, baseline, strict, sarif, &common, &s),
+        Command::Baseline { path, out, common } => {
+            let report = run_analysis(&path, &common, None)?;
+            let b = take_baseline(&report, &path, &common)?;
+            write_json(&out, &b)?;
+            if !to_stdout(&Some(out.clone())) {
+                println!(
+                    "Saved a baseline with {} and {} to {}.",
+                    plural(b.functions.len() as u32, "function over the limits", "functions over the limits"),
+                    plural(b.issues.len() as u32, "finding", "findings"),
+                    out.display()
+                );
+                println!("Use it with: maintainable check --baseline {}", out.display());
             }
-            if strict && c.summary.review > 0 {
-                failed.push(format!("{} to review", plural(c.summary.review, "function needs", "functions need")));
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Badge { path, out, report, common } => {
+            let health = match report {
+                Some(p) => read_report(&p)?.summary.health,
+                None => run_analysis(&path, &common, None)?.summary.health,
+            };
+            write_text(&out, &badge::svg(health))?;
+            if out != Path::new("-") {
+                println!("Wrote a health badge ({health}) to {}.", out.display());
             }
-            let warnings = issues.iter().filter(|i| i.severity == Severity::Warning).count() as u32;
-            if strict && warnings > 0 {
-                failed.push(plural(warnings, "warning from the other checks", "warnings from the other checks"));
-            }
-            if let Some(b) = baseline {
-                let old: Report = serde_json::from_slice(&std::fs::read(&b).map_err(|e| anyhow::anyhow!("{}: {e}", b.display()))?)?;
-                println!("Health {} (baseline {})", report.summary.health, old.summary.health);
-                if report.summary.health < old.summary.health {
-                    failed.push(format!("health fell from {} to {}", old.summary.health, report.summary.health));
-                }
-            }
-            if failed.is_empty() {
-                println!("\n{}", s.paint("32", "Check passed"));
-                Ok(ExitCode::SUCCESS)
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Mcp { path } => {
+            mcp::serve(&path, std::io::stdin().lock(), std::io::stdout().lock())?;
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+fn to_stdout(target: &Option<PathBuf>) -> bool {
+    target.as_deref() == Some(Path::new("-"))
+}
+
+fn read_report(p: &Path) -> anyhow::Result<Report> {
+    Ok(serde_json::from_slice(&std::fs::read(p).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?)?)
+}
+
+fn file_command(file: &Path, report: Option<PathBuf>, json: Option<PathBuf>, s: &Style) -> anyhow::Result<ExitCode> {
+    let project = report.as_deref().map(read_report).transpose()?;
+    let fr = analyze::analyze_file(file, project.as_ref())?;
+    if let Some(target) = &json {
+        write_json(target, &fr)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    println!("{}  {}", s.bold(&fr.path), s.band(fr.band, &format!("risk {}", fr.risk)));
+    for f in &fr.functions {
+        let m = &f.metrics;
+        println!(
+            "  {}  {}  {}",
+            s.band(f.band, &format!("{:>3}", f.risk)),
+            f.qualified_name,
+            s.dim(&format!("line {} · cognitive {} · branches {} · nesting {} · {} lines", f.range.start_line + 1, m.cognitive, m.cyclomatic, m.nesting, m.sloc))
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn hook_command(action: HookAction) -> anyhow::Result<ExitCode> {
+    match action {
+        HookAction::Install { path, strict } => {
+            let binary = std::env::current_exe()?;
+            let hook = hook::install(&path, &binary, strict)?;
+            println!("Installed the pre-commit check at {}.", hook.display());
+            println!("Skip it once with: git commit --no-verify");
+        }
+        HookAction::Uninstall { path } => {
+            if hook::uninstall(&path)? {
+                println!("Removed the pre-commit check.");
             } else {
-                println!("\n{} {}", s.paint("31", "Check failed:"), failed.join("; "));
-                if std::env::var_os("MAINTAINABLE_HOOK").is_some() {
-                    println!("The commit was stopped. Fix the code above, or commit anyway with: git commit --no-verify");
-                }
-                Ok(ExitCode::from(3))
+                println!("There was no pre-commit check to remove.");
             }
         }
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The limits each file is held to, from the config file and its folder rules.
+fn limits_for(path: &Path, common: &Common) -> anyhow::Result<impl Fn(&str) -> Limits> {
+    let rules = Rules::new(&Config::load(path)?, common.preset.map(Preset::from))?;
+    Ok(move |rel: &str| Limits::of(rules.for_file(rel).preset))
+}
+
+fn take_baseline(report: &Report, path: &Path, common: &Common) -> anyhow::Result<Baseline> {
+    Ok(baseline::take(report, limits_for(path, common)?))
+}
+
+/// What `--baseline` pointed at: a saved baseline, or an older report.
+enum Old {
+    Baseline(Baseline),
+    Report(Box<Report>),
+}
+
+impl Old {
+    fn read(p: &Path) -> anyhow::Result<Old> {
+        let bytes = std::fs::read(p).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?;
+        let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+        if value.get("kind").and_then(|k| k.as_str()) == Some(baseline::KIND) {
+            Ok(Old::Baseline(serde_json::from_value(value)?))
+        } else {
+            Ok(Old::Report(Box::new(serde_json::from_value(value)?)))
+        }
+    }
+    fn health(&self) -> u32 {
+        match self {
+            Old::Baseline(b) => b.health,
+            Old::Report(r) => r.summary.health,
+        }
+    }
+}
+
+fn check_command(path: &Path, base: Option<String>, baseline: Option<PathBuf>, strict: bool, sarif: Option<PathBuf>, common: &Common, s: &Style) -> anyhow::Result<ExitCode> {
+    let report = run_analysis(path, common, Some(base))?;
+    need_changes(&report)?;
+    if let Some(target) = &sarif {
+        write_json(target, &sarif::sarif(&report))?;
+    }
+    print_changes(&report, s, false);
+    let issues = change_issues(&report);
+    print_issues(&issues, s, 15);
+    let old = baseline.as_deref().map(Old::read).transpose()?;
+    let saved = match &old {
+        Some(Old::Baseline(b)) => Some(b),
+        _ => None,
+    };
+    let new = baseline::New::find(&report, &issues, saved);
+    let mut failed = Vec::new();
+    let count = |v: usize| v as u32;
+    if !new.refactor.is_empty() {
+        failed.push(format!("{} to refactor", plural(count(new.refactor.len()), "new function needs", "new functions need")));
+    }
+    if strict && !new.review.is_empty() {
+        failed.push(format!("{} to review", plural(count(new.review.len()), "function needs", "functions need")));
+    }
+    if strict && !new.warnings.is_empty() {
+        failed.push(plural(count(new.warnings.len()), "warning from the other checks", "warnings from the other checks"));
+    }
+    failed.extend(new.over_budgets(&Config::load(path)?.budget)?);
+    if saved.is_some() && new.known > 0 {
+        println!("{}", s.dim(&format!("{} already in the baseline, so not counted.", plural(new.known, "problem was", "problems were"))));
+    }
+    if let Some(old) = &old {
+        println!("Health {} (baseline {})", report.summary.health, old.health());
+        if report.summary.health < old.health() {
+            failed.push(format!("health fell from {} to {}", old.health(), report.summary.health));
+        }
+    }
+    if failed.is_empty() {
+        println!("\n{}", s.paint("32", "Check passed"));
+        return Ok(ExitCode::SUCCESS);
+    }
+    println!("\n{} {}", s.paint("31", "Check failed:"), failed.join("; "));
+    if std::env::var_os("MAINTAINABLE_HOOK").is_some() {
+        println!("The commit was stopped. Fix the code above, or commit anyway with: git commit --no-verify");
+    }
+    Ok(ExitCode::from(3))
 }
 
 #[cfg(test)]

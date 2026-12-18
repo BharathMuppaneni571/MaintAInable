@@ -14,6 +14,7 @@ pub mod walk;
 pub mod score;
 pub mod churn;
 pub mod lineage;
+pub mod baseline;
 pub mod assist;
 pub mod insights;
 pub mod history;
