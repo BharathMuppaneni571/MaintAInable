@@ -6,7 +6,7 @@
 //   MAINTAINABLE_VSIX=maintainable-linux-x64-0.0.2.vsix unshare -rn npm run test:vsix
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import Module, { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -17,7 +17,9 @@ const require = createRequire(import.meta.url);
 
 test("a packaged extension analyzes a project with only what it ships", { skip: !vsix && "set MAINTAINABLE_VSIX to a packaged .vsix" }, async () => {
   const unpacked = mkdtempSync(join(tmpdir(), "maintainable-vsix-"));
-  execFileSync("unzip", ["-q", vsix!, "-d", unpacked]);
+  // GitHub's Windows runners have no unzip; Windows' own tar reads zips.
+  if (process.platform === "win32") execFileSync("tar", ["-xf", vsix!, "-C", unpacked]);
+  else execFileSync("unzip", ["-q", vsix!, "-d", unpacked]);
   const extDir = join(unpacked, "extension");
   const manifest = JSON.parse(readFileSync(join(extDir, "package.json"), "utf8"));
   const target = `${process.platform}-${process.arch}`;
@@ -60,7 +62,7 @@ test("a packaged extension analyzes a project with only what it ships", { skip: 
  */
 function makeProject(): string {
   const project = mkdtempSync(join(tmpdir(), "maintainable-project-"));
-  execFileSync("cp", ["-r", resolve(import.meta.dirname, "..", "..", "fixtures", "metrics"), project]);
+  cpSync(resolve(import.meta.dirname, "..", "..", "fixtures", "metrics"), join(project, "metrics"), { recursive: true });
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: project });
   git("init", "-q");
   git("add", ".");
