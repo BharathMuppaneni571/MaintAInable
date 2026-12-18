@@ -17,11 +17,9 @@ const require = createRequire(import.meta.url);
 
 test("a packaged extension analyzes a project with only what it ships", { skip: !vsix && "set MAINTAINABLE_VSIX to a packaged .vsix" }, async () => {
   const unpacked = mkdtempSync(join(tmpdir(), "maintainable-vsix-"));
-  // GitHub's Windows runners have no unzip; Windows' own tar reads zips.
-  if (process.platform === "win32") {
-    const windowsLocalPath = (path: string) => path.replaceAll("\\", "/");
-    execFileSync("tar", ["-xf", windowsLocalPath(vsix!), "-C", windowsLocalPath(unpacked)]);
-  }
+  // GitHub's Windows runners have no unzip. Windows' own tar reads zips; call it
+  // by full path, since under Git Bash plain `tar` is GNU tar, which can't.
+  if (process.platform === "win32") execFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"), ["-xf", vsix!, "-C", unpacked]);
   else execFileSync("unzip", ["-q", vsix!, "-d", unpacked]);
   const extDir = join(unpacked, "extension");
   const manifest = JSON.parse(readFileSync(join(extDir, "package.json"), "utf8"));
