@@ -1,6 +1,6 @@
 //! The extra checks, beside maintainability: made-up imports, security
-//! slips, untested changes, comments that no longer match, dead code and
-//! new dependencies. Each can be turned off in `.maintainable.toml` or per
+//! slips, untested changes, comments that no longer match, dead code, new
+//! dependencies, swallowed errors, unfinished code and design problems. Each can be turned off in `.maintainable.toml` or per
 //! folder. Everything here reads files on this computer only.
 
 use std::collections::{HashMap, HashSet};
@@ -14,8 +14,11 @@ use crate::report::{ChangedFunction, Issue, IssueKind, Severity};
 mod comments;
 mod dead;
 mod deps;
+mod design;
+mod errors;
 mod imports;
 mod security;
+mod unfinished;
 mod untested;
 
 /// One analyzed file, as the checks see it.
@@ -222,7 +225,21 @@ pub fn run(input: &Input) -> Vec<Issue> {
         if checks.untested && input.changed.is_some() {
             untested::check(file, &words, changed, coverage.as_ref(), &mut found);
         }
+        if checks.errors {
+            errors::check(file, &lines, &mut found);
+        }
+        if checks.unfinished {
+            unfinished::check(file, &lines, changed, &mut found);
+        }
+        if checks.design {
+            design::check(file, &lines, &mut found);
+        }
         out.extend(found.into_iter().filter(|i: &Issue| !ignores.covers(i.line as usize)));
+    }
+    if input.files.iter().any(|f| f.settings.checks.design) {
+        let ignored: HashMap<&str, Ignores> = refs.iter().map(|(f, t)| (f.rel, Ignores::new(&Text::new(t)))).collect();
+        let on = |rel: &str| input.files.iter().find(|f| f.rel == rel).is_some_and(|f| f.settings.checks.design);
+        out.extend(design::import_loops(&refs).into_iter().filter(|i| on(&i.path) && !ignored.get(i.path.as_str()).is_some_and(|g| g.covers(i.line as usize))));
     }
     if let Some((git, base)) = input.git {
         let enabled = |rel: &str| input.files.iter().find(|f| f.rel.starts_with(rel.rsplit_once('/').map_or("", |p| p.0))).is_none_or(|f| f.settings.checks.dependencies);

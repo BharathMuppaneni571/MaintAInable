@@ -17,7 +17,7 @@ Everything runs on your computer. Your code is never uploaded. See [Privacy](#pr
 - **A hover card** that leads with the verdict and why, shows a bar for each measure against its limit, then offers **Fix with AI**, **Explain** and **Ignore**.
 - **In the editor:** the verdict and risk above each function, a risk score beside its name, colored gutter marks, and small hints on the lines that add complexity.
 - **A dashboard** with the project's health, how it moved over time, a heatmap of every file, a sortable list, and the 10 riskiest functions.
-- **Six extra checks** for problems AI-written code often has, like made-up package names and keys written into the code. See [Other checks](#other-checks).
+- **Nine extra checks** for problems AI-written code often has, like made-up package names, keys written into the code, swallowed errors and placeholder code that was never finished. See [Other checks](#other-checks).
 - **A sidebar and status bar** that show what to look at first. **Next up** at the top of the sidebar names the one function to fix first, with a Fix with AI button beside it, and the health line shows a small trend of your recent scans.
 
 Works with TypeScript, JavaScript (including JSX and TSX), Python, Rust, Go, Java, C#, PHP, Ruby, Kotlin, Swift, C and C++.
@@ -84,10 +84,13 @@ These run across the project with the rest of the analysis and appear in the **O
 | --- | --- |
 | **Security** (`security`) | Keys or passwords written into the code, `eval`, turned-off certificate checks, and SQL built by joining strings. |
 | **Imports** (`imports`) | Imports of packages that aren't declared or installed, and local files that don't exist. Often a sign of an AI making up a package name. |
+| **Swallowed errors** (`errors`) | `catch`, `except` and `rescue` blocks that do nothing with the error, empty `if err != nil` blocks in Go, `Err(_) => {}` in Rust and promise `.catch(() => {})`. A comment inside the block counts as a decision and isn't flagged. Test files are skipped. |
+| **Unfinished code** (`unfinished`) | Comments that stand in for code that was never written, like `// ... rest of the code` or "in a real app you would ...", stubs that only throw "not implemented", and `TODO` or `FIXME` notes left in new code. Python's abstract methods are left alone. |
 | **Dead code** (`deadCode`) | Private functions nothing calls, lines after a `return`, and breakpoints or debug output left in new code. |
 | **Comments** (`comments`) | Doc comments that list parameters the function doesn't have, or miss ones it does. |
 | **Untested** (`untested`) | New or changed functions that no test mentions, or that `coverage/lcov.info` shows never ran. |
 | **Dependencies** (`dependencies`) | Packages added since the comparison point, with the licence and size of the copy installed on your computer. |
+| **Design** (`design`) | Conditions that join too many checks with `&&` and `||` (5 or more on Balanced), classes with too many methods or lines (over 30 methods or 600 lines), files over 1,000 lines of code, and JavaScript or TypeScript files that import each other in a loop. Strict and Relaxed move these limits. |
 
 ## Fixing what it finds
 
@@ -127,7 +130,7 @@ max-file-kb = 1024                        # skip files larger than this
 blame-limit = 1000                        # files that get per-function history
 preset = "balanced"                       # relaxed, balanced or strict
 
-[checks]                                  # security, imports, dead-code, comments, untested, dependencies
+[checks]                                  # security, imports, errors, unfinished, dead-code, comments, untested, dependencies, design
 dependencies = false                      # turn a check off for the whole project
 
 [[folder]]                                # different rules for one folder
@@ -182,7 +185,7 @@ All commands are under **MaintAInable** in the Command Palette.
 | `maintainable.scoreChips` | `all` | The risk score beside function names: `all`, `risky` or `off`. |
 | `maintainable.showInlineHints` | on | Hints on the lines that add complexity, inside the function under the cursor. |
 | `maintainable.gutter` | on | Gutter marks on risky functions. |
-| `maintainable.checks.security` and the other five | on | Turn one of the [other checks](#other-checks) on or off. |
+| `maintainable.checks.security` and the other eight | on | Turn one of the [other checks](#other-checks) on or off. |
 | `maintainable.highlightProblems` / `maintainable.crawler` | `full` / `ladybug` | Problem lines in the editor, and the creature that finds them the first time a file opens each session. With `workbench.reduceMotion` on, or set to auto with screen reader mode on, lines just appear. |
 | `maintainable.editSummary` | on | One line after an edit changes three or more functions at once. |
 | `maintainable.chat.useModel` | on | Let `@maintainable` pass free-form questions to your chat model. Slash commands never use a model. |

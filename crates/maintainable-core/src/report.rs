@@ -343,6 +343,9 @@ pub enum IssueKind {
     Comments,
     DeadCode,
     Dependencies,
+    Errors,
+    Unfinished,
+    Design,
 }
 
 impl IssueKind {
@@ -354,6 +357,9 @@ impl IssueKind {
             IssueKind::Comments => "Comment drift",
             IssueKind::DeadCode => "Dead code",
             IssueKind::Dependencies => "New dependency",
+            IssueKind::Errors => "Swallowed error",
+            IssueKind::Unfinished => "Unfinished code",
+            IssueKind::Design => "Design",
         }
     }
 }

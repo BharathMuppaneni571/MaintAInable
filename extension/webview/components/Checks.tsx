@@ -22,7 +22,7 @@ export function Checks({ issues }: { issues: Issue[] }) {
           <h2 class="panel-title">Other checks</h2>
           <p class="subtle">
             {issues.length === 0
-              ? "No security slips, made-up imports, dead code or stale comments found."
+              ? "No security slips, made-up imports, swallowed errors, unfinished code or other problems found."
               : `${warnings} ${warnings === 1 ? "warning" : "warnings"} and ${issues.length - warnings} ${issues.length - warnings === 1 ? "note" : "notes"}. Checked on this computer; nothing was sent anywhere.`}
           </p>
         </div>

@@ -67,3 +67,13 @@ test("a chosen preset reaches the command line", () => {
   assert.ok(analyzeArgs({ ...base, preset: "strict" }).join(" ").includes("--preset strict"));
   assert.ok(!analyzeArgs({ ...base, preset: "fromConfig" }).includes("--preset"));
 });
+
+test("every check has a setting, and the analyzer's kinds all have a check", async () => {
+  const { readFileSync } = await import("node:fs");
+  const settings = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).contributes.configuration.properties;
+  for (const c of CHECKS) assert.equal(settings[`maintainable.checks.${c.setting}`]?.type, "boolean", c.setting);
+  const rust = readFileSync(new URL("../../crates/maintainable-core/src/report.rs", import.meta.url), "utf8");
+  const variants = rust.match(/pub enum IssueKind \{([^}]*)\}/)![1].match(/\w+/g)!;
+  const kebab = variants.map((v) => v.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase());
+  assert.deepEqual(CHECKS.map((c) => c.kind).sort(), kebab.sort());
+});

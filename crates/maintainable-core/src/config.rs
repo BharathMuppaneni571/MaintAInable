@@ -49,11 +49,14 @@ pub struct Checks {
     pub comments: bool,
     pub dead_code: bool,
     pub dependencies: bool,
+    pub errors: bool,
+    pub unfinished: bool,
+    pub design: bool,
 }
 
 impl Default for Checks {
     fn default() -> Self {
-        Checks { imports: true, security: true, untested: true, comments: true, dead_code: true, dependencies: true }
+        Checks { imports: true, security: true, untested: true, comments: true, dead_code: true, dependencies: true, errors: true, unfinished: true, design: true }
     }
 }
 
@@ -67,6 +70,9 @@ pub struct ChecksOverride {
     pub comments: Option<bool>,
     pub dead_code: Option<bool>,
     pub dependencies: Option<bool>,
+    pub errors: Option<bool>,
+    pub unfinished: Option<bool>,
+    pub design: Option<bool>,
 }
 
 impl ChecksOverride {
@@ -82,6 +88,9 @@ impl ChecksOverride {
         set(&mut c.comments, self.comments);
         set(&mut c.dead_code, self.dead_code);
         set(&mut c.dependencies, self.dependencies);
+        set(&mut c.errors, self.errors);
+        set(&mut c.unfinished, self.unfinished);
+        set(&mut c.design, self.design);
     }
 }
 

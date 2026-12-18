@@ -117,7 +117,7 @@ export interface ChangedFunction {
 }
 
 export type Preset = "relaxed" | "balanced" | "strict";
-export type IssueKind = "imports" | "security" | "untested" | "comments" | "dead-code" | "dependencies";
+export type IssueKind = "imports" | "security" | "untested" | "comments" | "dead-code" | "dependencies" | "errors" | "unfinished" | "design";
 
 /** A finding from the checks beside maintainability. */
 /** Two files that keep changing in the same commits. */

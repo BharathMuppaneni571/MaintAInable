@@ -651,6 +651,16 @@
           "default": true,
           "markdownDescription": "Imports of packages that aren't declared or installed, and local files that don't exist (often a sign of an AI making up a package name)."
         },
+        "maintainable.checks.errors": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "`catch` and `except` blocks, and promise `.catch(() => {})`, that drop the error so a failure goes unnoticed. A comment inside the block counts as a decision and isn't flagged."
+        },
+        "maintainable.checks.unfinished": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Placeholder comments that stand in for missing code (`// ... rest of the code`), stubs that only say they aren't implemented, and `TODO` notes left in new code."
+        },
         "maintainable.checks.deadCode": {
           "type": "boolean",
           "default": true,
@@ -670,6 +680,11 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Packages added since the comparison point, with the licence and size of the installed copy. Read from this computer only."
+        },
+        "maintainable.checks.design": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Conditions that join too many checks with `&&` and `||`, classes with too many methods, files with too many lines, and JavaScript or TypeScript files that import each other in a loop. Limits follow the preset."
         }
       }
     },

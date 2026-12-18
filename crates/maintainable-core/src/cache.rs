@@ -16,7 +16,7 @@ use crate::extract::FileExtract;
 const FILE_NAME: &str = "extract-cache-v1.json";
 /// Changes whenever the extract gains fields, so old entries miss even
 /// though the version number stays the same.
-const FORMAT: &str = "extract-3";
+const FORMAT: &str = "extract-4";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Stored {

@@ -11,8 +11,8 @@ use regex::Regex;
 use super::{File, Text, issue, owner};
 use crate::report::{Issue, IssueKind, Severity};
 
-static JS_FROM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^\s*(?:import|export)\b[^'"]*?\bfrom\s+['"]([^'"]+)['"]|^\s*\}?\s*from\s+['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]"#).unwrap());
-static JS_CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\b(?:require|import)\(\s*['"]([^'"]+)['"]\s*\)"#).unwrap());
+pub(super) static JS_FROM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^\s*(?:import|export)\b[^'"]*?\bfrom\s+['"]([^'"]+)['"]|^\s*\}?\s*from\s+['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]"#).unwrap());
+pub(super) static JS_CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\b(?:require|import)\(\s*['"]([^'"]+)['"]\s*\)"#).unwrap());
 static PY_IMPORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*import\s+([\w.]+(?:\s*,\s*[\w.]+)*)|^\s*from\s+([\w.]+)\s+import\b").unwrap());
 static TS_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""([^"]+)"\s*:\s*\["#).unwrap());
 static TS_BASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""baseUrl"\s*:\s*"([^"]+)""#).unwrap());

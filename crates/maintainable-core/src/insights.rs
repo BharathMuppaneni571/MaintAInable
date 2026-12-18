@@ -341,6 +341,8 @@ mod tests {
             short_names: 2,
             magic_numbers: 3,
             split: None,
+            long_conditions: vec![],
+            empty_catches: vec![],
         }
     }
 

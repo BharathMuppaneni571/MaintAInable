@@ -149,7 +149,8 @@ try {
     commit(`Tune member discounts (${i})`, i % 2 ? undefined : "Assisted-by: GitHub Copilot");
   }
   // Uncommitted work: a new refund function (needs a refactor), a bigger
-  // orderStatus (needs a review) and a small formatter (passes).
+  // orderStatus (needs a review), a small formatter (passes) and a shipping
+  // call that drops its errors and was never finished.
   write(
     "src/api/orders.ts",
     files["src/api/orders.ts"].replace(
@@ -180,6 +181,13 @@ export function refund(order: { amount: number; items: { sku: string; qty: numbe
     }
   }
   return Math.round(amount * 100) / 100;
+}
+
+export async function notifyShipping(orderId: string): Promise<void> {
+  try {
+    await fetch(\`/api/shipping/\${orderId}\`, { method: "POST" });
+  } catch (e) {}
+  // ... rest of the shipping logic
 }
 `,
   );

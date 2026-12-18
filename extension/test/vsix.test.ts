@@ -54,6 +54,7 @@ test("a packaged extension analyzes a project with only what it ships", { skip: 
   assert.equal(scan.failed, false);
   const messages = [...s.diagnostics.values()].flat().map((d: { message: string }) => d.message);
   assert.ok(messages.some((m: string) => /breakpoint/i.test(m)), "the dead-code check ran from the packaged analyzer");
+  assert.ok(messages.some((m: string) => /drops the error/.test(m)), "the swallowed-error check ran from the packaged analyzer");
 });
 
 /**
@@ -68,6 +69,9 @@ function makeProject(): string {
   git("init", "-q");
   git("add", ".");
   git("commit", "-qm", "start");
-  writeFileSync(join(project, "metrics", "added.ts"), "export function added(a: boolean, b: boolean) {\n  if (a) {\n    if (b) return 1;\n  }\n  debugger;\n  return 0;\n}\n");
+  writeFileSync(
+    join(project, "metrics", "added.ts"),
+    "export function added(a: boolean, b: boolean) {\n  if (a) {\n    if (b) return 1;\n  }\n  debugger;\n  try { JSON.parse(\"\"); } catch (e) {}\n  return 0;\n}\n",
+  );
   return project;
 }

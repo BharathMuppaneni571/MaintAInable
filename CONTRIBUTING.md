@@ -69,7 +69,7 @@ It unpacks the package, runs its own analyzer on a small git project and checks 
 
 ### All six at once
 
-The **Package** workflow in `.github/workflows/package.yml` builds and tests all six packages and uploads them as build artifacts. Start it by hand from the Actions tab (it also runs on `v*` tags). It publishes nothing to the Marketplace or Open VSX.
+The **Package** workflow in `.github/workflows/package.yml` builds and tests all six packages and uploads them as build artifacts. Start it by hand from the Actions tab to build without publishing. A `v*` tag runs it too, and then it also publishes the packages to the Marketplace.
 
 ## Commits
 

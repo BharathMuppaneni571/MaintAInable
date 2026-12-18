@@ -18,6 +18,9 @@ const RULES: &[(&str, &str, &str)] = &[
     ("comments", "Comment out of step", "A doc comment that lists parameters the function doesn't have, or misses ones it does."),
     ("dead-code", "Dead code", "Code nothing reaches, or debug output left in new code."),
     ("dependencies", "New dependency", "A package added since the comparison point."),
+    ("errors", "Swallowed error", "A catch or except block, or a promise catch, that drops the error so a failure goes unnoticed."),
+    ("unfinished", "Unfinished code", "A placeholder comment standing in for missing code, a stub that only says it isn't implemented, or a TODO left in new code."),
+    ("design", "Design problem", "A condition that joins too many checks, a class or file that has grown too big, or files that import each other in a loop."),
 ];
 
 fn region(r: &Range) -> Value {

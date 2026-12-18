@@ -17,10 +17,13 @@ export interface CheckInfo {
 export const CHECKS: CheckInfo[] = [
   { kind: "security", label: "Security", setting: "security", icon: "shield", about: "Keys or passwords in the code, eval, turned-off certificate checks, SQL built from strings." },
   { kind: "imports", label: "Made-up import", setting: "imports", icon: "package", about: "Imports of packages that aren't declared or installed, and local files that don't exist." },
+  { kind: "errors", label: "Swallowed error", setting: "errors", icon: "debug-disconnect", about: "Catch and except blocks, and promise catches, that drop the error, so a failure goes unnoticed." },
+  { kind: "unfinished", label: "Unfinished code", setting: "unfinished", icon: "debug-pause", about: "Placeholder comments standing in for missing code, stubs that only say they aren't implemented, and TODOs left in new code." },
   { kind: "dead-code", label: "Dead code", setting: "deadCode", icon: "trash", about: "Private functions nothing calls, lines after a return, and leftover breakpoints or debug output." },
   { kind: "comments", label: "Comment drift", setting: "comments", icon: "comment-discussion", about: "Doc comments that list parameters the function doesn't have, or miss ones it does." },
   { kind: "untested", label: "Untested", setting: "untested", icon: "beaker", about: "New or changed functions that no test mentions, or that a coverage report shows never ran." },
   { kind: "dependencies", label: "New dependency", setting: "dependencies", icon: "library", about: "Packages added since the comparison point, with the licence and size of the installed copy." },
+  { kind: "design", label: "Design", setting: "design", icon: "symbol-structure", about: "Conditions that join too many checks, classes and files that have grown too big, and files that import each other in a loop." },
 ];
 
 export function checkInfo(kind: IssueKind): CheckInfo {

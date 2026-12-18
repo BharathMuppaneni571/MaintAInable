@@ -262,6 +262,8 @@ mod tests {
                 short_names: 0,
                 magic_numbers: 0,
                 split: None,
+                long_conditions: vec![],
+                empty_catches: vec![],
             };
             let ids = vec!["id".to_string()];
             let file = File {

@@ -41,6 +41,13 @@ pub struct ExtractedFunction {
     /// The block worth moving into a function of its own, if any.
     #[serde(default)]
     pub split: Option<crate::split::Split>,
+    /// Boolean expressions joining three checks or more: (line, checks, and
+    /// whether every check compares the same value, like `x == a || x == b`).
+    #[serde(default)]
+    pub long_conditions: Vec<(u32, u32, bool)>,
+    /// Lines of `catch` or `except` blocks that do nothing with the error.
+    #[serde(default)]
+    pub empty_catches: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -385,6 +392,8 @@ struct Walker<'a> {
     short_names: HashSet<String>,
     magic_numbers: u32,
     blocks: Vec<crate::split::Block>,
+    long_conditions: Vec<(u32, u32, bool)>,
+    empty_catches: Vec<u32>,
 }
 
 impl<'a> Walker<'a> {
@@ -405,6 +414,8 @@ impl<'a> Walker<'a> {
             short_names: HashSet::new(),
             magic_numbers: 0,
             blocks: Vec::new(),
+            long_conditions: Vec::new(),
+            empty_catches: Vec::new(),
         }
     }
 
@@ -428,6 +439,8 @@ impl<'a> Walker<'a> {
             short_names: self.short_names.len() as u32,
             magic_numbers: self.magic_numbers,
             split,
+            long_conditions: self.long_conditions,
+            empty_catches: self.empty_catches,
         }
     }
 
@@ -484,6 +497,9 @@ impl<'a> Walker<'a> {
             self.structural(node, nesting, switch_label(kind));
             self.walk_children(node, nesting + 1);
         } else if spec.is(spec.catch_kinds, kind) {
+            if catch_is_empty(spec, node) && !optional_import(spec, self.src, node) {
+                self.empty_catches.push(node.start_position().row as u32);
+            }
             self.cyclomatic += 1;
             self.structural(node, nesting, if kind.starts_with("except") { "except" } else { "catch" });
             self.walk_children(node, nesting + 1);
@@ -500,6 +516,16 @@ impl<'a> Walker<'a> {
                 let mut ops = Vec::new();
                 self.flatten_logical(node, &mut ops);
                 self.cyclomatic += ops.len() as u32;
+                // `??` and `?:` pick a value; only `and` and `or` join checks.
+                let joins = ops.iter().filter(|o| matches!(o.as_str(), "&&" | "||" | "and" | "or")).count() as u32;
+                if joins >= 2 {
+                    let mut terms = Vec::new();
+                    self.logical_terms(node, &mut terms);
+                    let subject = |t: &Node| t.child(0).filter(|_| t.child_count() == 3).map(|l| text(self.src, l));
+                    let first = terms.first().and_then(subject);
+                    let one_value = first.is_some() && terms.iter().all(|t| subject(t) == first);
+                    self.long_conditions.push((node.start_position().row as u32, joins + 1, one_value));
+                }
                 let mut prev: Option<&str> = None;
                 for op in &ops {
                     if prev != Some(op.as_str()) {
@@ -613,6 +639,24 @@ impl<'a> Walker<'a> {
         operand(node, "operator", "op")
             .map(|op| self.spec.logical_operators.contains(&op.kind()))
             .unwrap_or(false)
+    }
+
+    /// The checks a logical expression joins, without the operators.
+    fn logical_terms<'t>(&self, node: Node<'t>, out: &mut Vec<Node<'t>>) {
+        if !self.is_logical(node) {
+            let inner = if node.kind().starts_with("parenthesized") { node.named_child(0) } else { None };
+            match inner {
+                Some(n) if self.is_logical(n) => self.logical_terms(n, out),
+                _ => out.push(inner.unwrap_or(node)),
+            }
+            return;
+        }
+        if let Some(l) = operand(node, "left", "lhs") {
+            self.logical_terms(l, out);
+        }
+        if let Some(r) = operand(node, "right", "rhs") {
+            self.logical_terms(r, out);
+        }
     }
 
     fn flatten_logical(&self, node: Node, ops: &mut Vec<String>) {
@@ -754,6 +798,41 @@ fn is_wildcard_case(src: &[u8], node: Node) -> bool {
 }
 
 /// A field that some grammars name differently (`left` / `lhs`).
+/// Python's `except ImportError: pass` is how optional packages are loaded,
+/// and `except StopIteration: pass` ends a loop; both are fine to leave empty.
+fn optional_import(spec: &LangSpec, src: &[u8], node: Node) -> bool {
+    spec.id == "python" && text(src, node).lines().next().is_some_and(|h| ["ImportError", "ModuleNotFoundError", "StopIteration"].iter().any(|e| h.contains(e)))
+}
+
+/// A `catch`, `except` or `rescue` block with nothing in it but `pass`.
+/// A comment inside counts as a decision to ignore the error, so it isn't empty.
+fn catch_is_empty(spec: &LangSpec, node: Node) -> bool {
+    const BODIES: &[&str] = &["block", "statement_block", "compound_statement", "statements", "then", "function_body"];
+    let mut c = node.walk();
+    // Python puts a comment that opens the block beside it, not in it.
+    if node.children(&mut c).any(|k| spec.is(spec.comment_kinds, k.kind())) {
+        return false;
+    }
+    let body = node.child_by_field_name("body").or_else(|| node.named_children(&mut c).filter(|n| BODIES.contains(&n.kind())).last());
+    let Some(body) = body else {
+        // Ruby keeps a rescue's statements in `then`; Swift and Kotlin put them straight after `{`.
+        let mut c = node.walk();
+        let kids: Vec<Node> = node.children(&mut c).collect();
+        return match kids.iter().position(|k| k.kind() == "{") {
+            Some(open) => kids[open + 1..].iter().all(|k| k.kind() == "}" || k.kind() == ";"),
+            None => spec.id == "ruby",
+        };
+    };
+    let mut c = body.walk();
+    let found = body.children(&mut c).all(|k| {
+        if spec.is(spec.comment_kinds, k.kind()) {
+            return false;
+        }
+        !k.is_named() || matches!(k.kind(), "pass_statement" | "empty_statement") || (k.kind() == "expression_statement" && k.named_child(0).is_some_and(|e| e.kind() == "ellipsis"))
+    });
+    found
+}
+
 fn operand<'t>(node: Node<'t>, field: &str, alt: &str) -> Option<Node<'t>> {
     node.child_by_field_name(field).or_else(|| node.child_by_field_name(alt))
 }
