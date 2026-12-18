@@ -51,10 +51,11 @@ const state = {
 };
 class Diagnostic { constructor(range, message, severity) { this.range = range; this.message = message; this.severity = severity; } }
 class CodeAction { constructor(title, kind) { this.title = title; this.kind = kind; } }
+class WorkspaceEdit { inserts = []; insert(uri, position, text) { this.inserts.push({ uri, position, text }); } }
 
 const vscode = {
   __state: state,
-  EventEmitter, Position, Range, Uri, CancellationTokenSource, Diagnostic, CodeAction,
+  EventEmitter, Position, Range, Uri, CancellationTokenSource, Diagnostic, CodeAction, WorkspaceEdit,
   DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
   DiagnosticRelatedInformation: class { constructor(location, message) { this.location = location; this.message = message; } },
   Location: class { constructor(uri, pos) { this.uri = uri; this.range = pos; } },
@@ -74,6 +75,7 @@ const vscode = {
   ViewColumn: { Active: -1, One: 1 },
   OverviewRulerLane: { Left: 1 },
   DecorationRangeBehavior: { ClosedClosed: 1 },
+  ColorThemeKind: { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 },
   TextEditorRevealType: { InCenterIfOutsideViewport: 2 },
   commands: {
     registerCommand(id, fn) { state.commands.set(id, fn); return { dispose() { state.commands.delete(id); } }; },
@@ -87,6 +89,7 @@ const vscode = {
     },
   },
   window: {
+    activeColorTheme: { kind: 2 },
     activeTextEditor: undefined,
     visibleTextEditors: [],
     createStatusBarItem() { const item = { text: "", show() { this.visible = true; }, dispose() {} }; state.statusItems.push(item); return item; },
@@ -98,6 +101,7 @@ const vscode = {
     withProgress(_opts, task) { const s = new CancellationTokenSource(); return task({ report() {} }, s.token); },
     onDidChangeVisibleTextEditors: noopEvent,
     onDidChangeTextEditorSelection: noopEvent,
+    onDidChangeTextEditorVisibleRanges: noopEvent,
     onDidChangeActiveTextEditor: noopEvent,
     showTextDocument: async () => ({ revealRange() {} }),
     createWebviewPanel(viewType, title) {
@@ -138,6 +142,8 @@ const vscode = {
     registerCodeLensProvider(sel, p) { state.codeLens.push(p); return { dispose() {} }; },
     registerHoverProvider(sel, p) { state.hovers.push(p); return { dispose() {} }; },
     registerCodeActionsProvider(sel, p) { state.codeActions.push(p); return { dispose() {} }; },
+    onDidChangeDiagnostics() { return { dispose() {} }; },
+    getDiagnostics(uri) { return state.diagnostics.get(uri.fsPath) ?? []; },
     createDiagnosticCollection() {
       return {
         clear() { state.diagnostics.clear(); },

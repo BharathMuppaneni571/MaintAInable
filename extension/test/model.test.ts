@@ -60,6 +60,8 @@ test("relative paths", () => {
 test("status bar text", () => {
   assert.equal(statusBarText(report), "Health 72 · 2 to refactor");
   assert.equal(statusBarText({ ...report, changes: undefined }), "Health 72");
+  assert.equal(statusBarText(report, 3), "Health 72 (+3) · 2 to refactor");
+  assert.equal(statusBarText(report, -2), "Health 72 (-2) · 2 to refactor");
 });
 
 test("analyzer arguments", () => {

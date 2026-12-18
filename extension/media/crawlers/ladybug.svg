@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <g stroke="#1b1b1b" stroke-width="1.6" stroke-linecap="round">
+    <g><animateTransform attributeName="transform" type="rotate" values="-14 16 17;14 16 17;-14 16 17" dur="0.22s" repeatCount="indefinite"/>
+      <path d="M8 12 L3 9 M7 17 L2 17 M8 22 L3 25"/></g>
+    <g><animateTransform attributeName="transform" type="rotate" values="14 16 17;-14 16 17;14 16 17" dur="0.22s" repeatCount="indefinite"/>
+      <path d="M24 12 L29 9 M25 17 L30 17 M24 22 L29 25"/></g>
+  </g>
+  <circle cx="16" cy="7" r="4.2" fill="#1b1b1b"/>
+  <circle cx="14.4" cy="5.6" r="0.9" fill="#fff"/><circle cx="17.6" cy="5.6" r="0.9" fill="#fff"/>
+  <ellipse cx="16" cy="18" rx="9" ry="10" fill="#e5383b" stroke="#1b1b1b" stroke-width="1.2"/>
+  <path d="M16 8.5 V28" stroke="#1b1b1b" stroke-width="1.2"/>
+  <g fill="#1b1b1b"><circle cx="11.5" cy="14" r="1.8"/><circle cx="20.5" cy="14" r="1.8"/><circle cx="11" cy="21" r="1.6"/><circle cx="21" cy="21" r="1.6"/><circle cx="16" cy="25" r="1.3"/></g>
+  <ellipse cx="12.5" cy="11.5" rx="2" ry="1.1" fill="#fff" opacity="0.45"/>
+</svg>

@@ -2,7 +2,7 @@
   "name": "maintainable",
   "displayName": "MaintAInable",
   "description": "Highlights code that will be hard to maintain, says what is wrong and where, and gives new and AI-written code a Pass, Review or Refactor verdict.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "BharathMuppaneni",
   "icon": "media/icon.png",
   "galleryBanner": {
@@ -247,8 +247,90 @@
     "viewsWelcome": [
       {
         "view": "maintainable.overview",
-        "contents": "Find the code that will be hardest to maintain, and get a verdict on what you just wrote.\n[Analyze Project](command:maintainable.analyze)",
+        "contents": "Find the code that will be hardest to maintain, and get a verdict on what you just wrote.\n[Analyze Project](command:maintainable.analyze)\nNew here? [Take the 2-minute tour](command:workbench.action.openWalkthrough?%22BharathMuppaneni.maintainable%23maintainable.start%22).",
         "when": "!maintainable.hasReport && !maintainable.running"
+      },
+      {
+        "view": "maintainable.overview",
+        "contents": "Analyzing this project… The first run reads every file; later runs only read what changed.\n[Cancel](command:maintainable.cancel)",
+        "when": "!maintainable.hasReport && maintainable.running"
+      }
+    ],
+    "colors": [
+      { "id": "maintainable.refactorBackground", "description": "Background of a line whose function needs a refactor.", "defaults": { "dark": "#E5484D47", "light": "#E5484D4D", "highContrast": "#E5484D40", "highContrastLight": "#E5484D26" } },
+      { "id": "maintainable.refactorForeground", "description": "Text after the code on a line whose function needs a refactor.", "defaults": { "dark": "#F2777B", "light": "#C4232B", "highContrast": "#FF8A8E", "highContrastLight": "#A1161E" } },
+      { "id": "maintainable.reviewBackground", "description": "Background of a line that needs a review, or has a warning from another check.", "defaults": { "dark": "#D9A21B38", "light": "#D9A21B59", "highContrast": "#D9A21B40", "highContrastLight": "#D9A21B26" } },
+      { "id": "maintainable.reviewForeground", "description": "Text after the code on a line that needs a review, or has a warning.", "defaults": { "dark": "#D9A21B", "light": "#8A5F00", "highContrast": "#F2C14E", "highContrastLight": "#6B4A00" } },
+      { "id": "maintainable.noteBackground", "description": "Background of a line with a note from another check.", "defaults": { "dark": "#3794FF20", "light": "#1A85FF29", "highContrast": "#3794FF26", "highContrastLight": "#1A85FF1A" } },
+      { "id": "maintainable.noteForeground", "description": "Text after the code on a line with a note.", "defaults": { "dark": "#6CA9E6", "light": "#1D63B0", "highContrast": "#8CC4FF", "highContrastLight": "#0F4C8F" } },
+      { "id": "maintainable.spotBackground", "description": "Faint background of a line that adds the most to a flagged function's complexity.", "defaults": { "dark": "#D9A21B1C", "light": "#D9A21B29", "highContrast": "#D9A21B1F", "highContrastLight": "#D9A21B14" } }
+    ],
+    "walkthroughs": [
+      {
+        "id": "maintainable.start",
+        "title": "Get started with MaintAInable",
+        "description": "Find the code that will be hardest to maintain, and get a Pass, Review or Refactor verdict on what you just wrote.",
+        "steps": [
+          {
+            "id": "analyze",
+            "title": "Analyze your project",
+            "description": "MaintAInable reads every function, scores how hard it is to follow, and marks the riskiest ones. Everything runs on this computer.\n[Analyze Project](command:maintainable.analyze)",
+            "media": {
+              "image": "media/editor.png",
+              "altText": "A function in the editor with a Refactor verdict above it and a hover card listing why"
+            },
+            "completionEvents": [
+              "onCommand:maintainable.analyze",
+              "onContext:maintainable.hasReport"
+            ]
+          },
+          {
+            "id": "dashboard",
+            "title": "Find the hotspots",
+            "description": "The dashboard shows the project's health, how it changed over time, and a map of files colored by risk. Click any file or function to see why.\n[Open Dashboard](command:maintainable.openDashboard)",
+            "media": {
+              "image": "media/dashboard.png",
+              "altText": "The dashboard with a health ring, a health-over-time line and a heatmap of files"
+            },
+            "completionEvents": [
+              "onCommand:maintainable.openDashboard"
+            ]
+          },
+          {
+            "id": "changes",
+            "title": "Check what you just wrote",
+            "description": "Every function you changed, by hand or with AI, gets a verdict: Pass, Review or Refactor. Put the cursor in a function and check it any time.\n[Show the sidebar](command:workbench.view.extension.maintainable)",
+            "media": {
+              "image": "media/changes.png",
+              "altText": "The Changes panel with a verdict for each changed function"
+            },
+            "completionEvents": [
+              "onView:maintainable.overview"
+            ]
+          },
+          {
+            "id": "strictness",
+            "title": "Choose how strict verdicts are",
+            "description": "Pick a preset to match your team. Silence a single function with a maintainable-ignore comment and a reason, from the lightbulb on any warning.\n[Choose a Preset](command:maintainable.choosePreset)",
+            "media": {
+              "markdown": "media/walkthrough/strictness.md"
+            },
+            "completionEvents": [
+              "onCommand:maintainable.choosePreset"
+            ]
+          },
+          {
+            "id": "hook",
+            "title": "Catch problems before they're committed",
+            "description": "Optionally add a git pre-commit check, so a commit with a Refactor verdict stops and tells you why.\n[Add Pre-commit Check](command:maintainable.installHook)",
+            "media": {
+              "markdown": "media/walkthrough/precommit.md"
+            },
+            "completionEvents": [
+              "onCommand:maintainable.installHook"
+            ]
+          }
+        ]
       }
     ],
     "configuration": {
@@ -326,6 +408,40 @@
             "No score chips."
           ],
           "description": "Show a risk score chip beside function names."
+        },
+        "maintainable.highlightProblems": {
+          "type": "string",
+          "enum": [
+            "full",
+            "message",
+            "off"
+          ],
+          "default": "full",
+          "enumDescriptions": [
+            "Tint each problem line by severity and write what's wrong after the code. The lines that add the most complexity get a faint tint too.",
+            "Only write what's wrong after the code, without tinting lines.",
+            "No line highlights. Problems still show as underlines and in the Problems panel."
+          ],
+          "markdownDescription": "Highlight problem lines in the editor, like IntelliJ: red for **Refactor**, amber for **Review** and warnings, blue for notes. Change the colors with `workbench.colorCustomizations` (search for `maintainable.`)."
+        },
+        "maintainable.crawler": {
+          "type": "string",
+          "enum": [
+            "ladybug",
+            "spider",
+            "blob",
+            "mix",
+            "off"
+          ],
+          "default": "ladybug",
+          "enumDescriptions": [
+            "A ladybug hunts for problem lines when a file opens.",
+            "A spider hunts for them.",
+            "A glowing blob hunts for them.",
+            "A different one each time.",
+            "No creature: problem lines appear at once."
+          ],
+          "markdownDescription": "When a file opens, a little creature crawls over the code for about 2 seconds and reveals each problem line as it finds it; scrolling to lines it hasn't checked sends it again for a second. Needs `#maintainable.highlightProblems#` set to `full`, and stays away when `#workbench.reduceMotion#` is on."
         },
         "maintainable.preset": {
           "type": "string",

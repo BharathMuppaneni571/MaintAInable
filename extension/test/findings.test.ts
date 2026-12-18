@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findings, fixPrompt, hotSpots } from "../src/findings.ts";
+import { findings, fixPrompt, hotSpots, inlineMessage, loudnessOf } from "../src/findings.ts";
 import { ReportIndex, bandOf } from "../src/model.ts";
 import type { ChangedFunction, FunctionReport, Report } from "../src/report.ts";
 
@@ -81,4 +81,14 @@ test("fix prompt names the function, the reasons and the lines, 1-based", () => 
   assert.match(prompt, /- Cognitive complexity 20, over the limit of 15/);
   assert.match(prompt, /- line 5: \+3 if \(nested 2\), \+1 && sequence/);
   assert.match(prompt, /Keep the behaviour exactly the same/);
+});
+
+test("end-of-line text and severity for the editor", () => {
+  assert.equal(inlineMessage("refactor", "Walker.walk: Refactor. Cognitive complexity 31"), "Refactor. Cognitive complexity 31");
+  assert.equal(inlineMessage("security", "Secrets: a key in the code"), "Secrets: a key in the code");
+  assert.equal(inlineMessage("review", `f: ${"x".repeat(200)}`).length, 90);
+  assert.equal(loudnessOf("refactor", true), "refactor");
+  assert.equal(loudnessOf("complexity", true), "review");
+  assert.equal(loudnessOf("security", true), "review");
+  assert.equal(loudnessOf("untested", false), "note");
 });

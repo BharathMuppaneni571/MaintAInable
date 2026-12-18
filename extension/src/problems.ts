@@ -169,24 +169,31 @@ export class FixActions implements vscode.CodeActionProvider {
     const show = new vscode.CodeAction("Show why in the MaintAInable dashboard", vscode.CodeActionKind.QuickFix);
     show.command = { title: show.title, command: "maintainable.openDashboard", arguments: [f.id] };
     show.diagnostics = ours;
-    return [fix, copy, explain, show, ...actions];
+    // The analyzer reads the comment right above a function as "don't count this verdict".
+    const ignoreFn = ignoreAction(doc, f.line, "Ignore this function (add a maintainable-ignore comment)", ours);
+    return [fix, copy, explain, show, ignoreFn, ...actions];
   }
 
   /** Ignore one line with a reason, or switch a whole check off. */
   private checkActions(doc: vscode.TextDocument, d: vscode.Diagnostic, kind: string): vscode.CodeAction[] {
     const info = CHECKS.find((c) => c.kind === kind)!;
-    const line = d.range.start.line;
-    const ignore = new vscode.CodeAction(`Ignore this line (add a maintainable-ignore comment)`, vscode.CodeActionKind.QuickFix);
-    const text = doc.lineAt(Math.min(line, doc.lineCount - 1)).text;
-    const indent = text.slice(0, text.length - text.trimStart().length);
-    ignore.edit = new vscode.WorkspaceEdit();
-    ignore.edit.insert(doc.uri, new vscode.Position(line, 0), ignoreComment(doc.languageId, indent, "explain why"));
-    ignore.diagnostics = [d];
+    const ignore = ignoreAction(doc, d.range.start.line, "Ignore this line (add a maintainable-ignore comment)", [d]);
     const off = new vscode.CodeAction(`Turn off ${info.label} checks for this workspace`, vscode.CodeActionKind.QuickFix);
     off.command = { title: off.title, command: "maintainable.setCheck", arguments: [info.setting, false] };
     off.diagnostics = [d];
     return [ignore, off];
   }
+}
+
+/** Inserts a `maintainable-ignore: explain why` comment above `line`, at that line's indent. */
+function ignoreAction(doc: vscode.TextDocument, line: number, title: string, diagnostics: vscode.Diagnostic[]): vscode.CodeAction {
+  const action = new vscode.CodeAction(title, vscode.CodeActionKind.QuickFix);
+  const text = doc.lineAt(Math.min(line, doc.lineCount - 1)).text;
+  const indent = text.slice(0, text.length - text.trimStart().length);
+  action.edit = new vscode.WorkspaceEdit();
+  action.edit.insert(doc.uri, new vscode.Position(line, 0), ignoreComment(doc.languageId, indent, "explain why"));
+  action.diagnostics = diagnostics;
+  return action;
 }
 
 export async function copyFixPrompt(store: Store, problems: Problems, rel: string, id: string): Promise<void> {

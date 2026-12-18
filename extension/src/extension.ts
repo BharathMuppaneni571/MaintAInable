@@ -15,7 +15,7 @@ import { StatusItem } from "./status.ts";
 import { Store } from "./store.ts";
 import { FixActions, Problems, copyFixPrompt } from "./problems.ts";
 import { OverviewTree, type RevealArgs } from "./tree.ts";
-import { FocusMode, ScoreChips } from "./overlays.ts";
+import { FocusMode, ProblemHighlights, ScoreChips } from "./overlays.ts";
 
 const SUPPORTED = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|rs|go|java|cs)$/i;
 const SELECTOR: vscode.DocumentSelector = [
@@ -51,6 +51,7 @@ export function activate(context: vscode.ExtensionContext): void {
     fixer,
     focus,
     new ScoreChips(store),
+    new ProblemHighlights(context.extensionUri),
     new StatusItem(store),
     vscode.window.registerTreeDataProvider("maintainable.overview", tree),
     vscode.languages.registerCodeLensProvider(SELECTOR, new Lenses(store)),

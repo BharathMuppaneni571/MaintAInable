@@ -78,8 +78,9 @@ export function verdictLabel(v: Verdict): string {
   return v === "refactor" ? "Refactor" : v === "review" ? "Review" : "Pass";
 }
 
-export function statusBarText(report: Report): string {
-  const parts = [`Health ${report.summary.health}`];
+/** `change` is how far health moved since the previous scan in this session. */
+export function statusBarText(report: Report, change = 0): string {
+  const parts = [`Health ${report.summary.health}${change ? ` (${change > 0 ? "+" : ""}${change})` : ""}`];
   const c = report.changes?.summary;
   if (c) {
     if (c.refactor > 0) parts.push(`${c.refactor} to refactor`);

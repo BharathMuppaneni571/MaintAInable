@@ -8,6 +8,8 @@ Everything runs on your computer. Your code is never uploaded. See [Privacy](#pr
 
 <sub>Illustrations on this page show what the extension draws, with sample code.</sub>
 
+![A tour of the dashboard: the verdicts on changed functions, the heatmap zooming into a folder, then the function list filtered by name](media/demo.gif)
+
 ## What you get
 
 - **A verdict on new code.** Every function you added or changed since your last commit (or since a branch like `main`) gets Pass, Review or Refactor, with before-and-after numbers. Code that copies a function you already have is called out.

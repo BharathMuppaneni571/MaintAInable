@@ -17,6 +17,8 @@ export class Store implements vscode.Disposable {
   root: string | undefined;
   /** How functions moved since this session's first report, newest move per function. */
   deltas = new Map<string, Delta>();
+  /** How far health moved since the previous scan of the same folder in this session. */
+  healthChange = 0;
   /** Health over time for this project, oldest first. */
   history: Snapshot[] = [];
 
@@ -26,8 +28,9 @@ export class Store implements vscode.Disposable {
 
   setReport(root: string, report: Report): void {
     const next = new ReportIndex(report);
-    if (this.index && this.root === root) this.deltas = mergeDeltas(this.deltas, movement(this.index, next), next);
-    else this.deltas = new Map();
+    const prev = this.root === root ? this.index : undefined;
+    this.healthChange = prev ? report.summary.health - prev.report.summary.health : 0;
+    this.deltas = prev ? mergeDeltas(this.deltas, movement(prev, next), next) : new Map();
     this.root = root;
     this.index = next;
     this.state = { kind: "idle" };

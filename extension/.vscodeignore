@@ -2,7 +2,10 @@
 !dist/extension.js
 !dist/webview.js
 !dist/webview.css
-!media/**
+!media/*.png
+!media/*.svg
+!media/walkthrough/**
+!media/crawlers/**
 !bin/**
 !package.json
 !README.md

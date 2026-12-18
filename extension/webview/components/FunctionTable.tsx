@@ -1,4 +1,4 @@
-import { useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Band, Report } from "../../src/report.ts";
 import { filterRows, functionRows, sortRows, type Row, type SortKey } from "../data.ts";
 import { Location, RiskBadge } from "./common.tsx";
@@ -22,6 +22,19 @@ export function FunctionTable({ report, bands, onSelect, selected }: { report: R
   const all = useMemo(() => functionRows(report), [report]);
   const rows = useMemo(() => sortRows(filterRows(all, query, bands), sort.key, sort.desc), [all, query, bands, sort]);
   const selectedId = selected?.kind === "function" ? selected.id : undefined;
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    // "/" jumps to the filter, as on GitHub; not while typing in another field.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement;
+      if (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)) return;
+      e.preventDefault();
+      search.current?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
 
   const onQuery = (e: Event) => {
     setQuery((e.target as HTMLInputElement).value);
@@ -33,9 +46,11 @@ export function FunctionTable({ report, bands, onSelect, selected }: { report: R
     <div class="table-wrap">
       <div class="table-tools">
         <input
+          ref={search}
           class="search"
           type="search"
-          placeholder="Filter by function or file"
+          placeholder="Filter by function or file  ( / )"
+          aria-keyshortcuts="/"
           value={query}
           onInput={onQuery}
           aria-label="Filter functions"
@@ -87,6 +102,16 @@ function HeadRow({ sort, onSort }: { sort: Sort; onSort: (key: SortKey) => void 
   );
 }
 
+/** Up and Down move between rows; Enter and Space open the row. */
+function rowKey(e: KeyboardEvent, choose: () => void): void {
+  const row = e.currentTarget as HTMLElement;
+  const target = { ArrowDown: row.nextElementSibling, ArrowUp: row.previousElementSibling }[e.key];
+  if (target !== undefined) (target as HTMLElement | null)?.focus();
+  else if (e.key === "Enter" || e.key === " ") choose();
+  else return;
+  e.preventDefault();
+}
+
 function FunctionRow({ row: r, selected, onSelect }: { row: Row; selected: boolean; onSelect: (s: Selection) => void }) {
   const choose = () => onSelect({ kind: "function", id: r.id });
   return (
@@ -94,11 +119,7 @@ function FunctionRow({ row: r, selected, onSelect }: { row: Row; selected: boole
       class={selected ? "selected" : ""}
       tabIndex={0}
       onClick={choose}
-      onKeyDown={(e) => {
-        if (e.key !== "Enter" && e.key !== " ") return;
-        e.preventDefault();
-        choose();
-      }}
+      onKeyDown={(e) => rowKey(e, choose)}
     >
       <td class="num">
         <RiskBadge risk={r.risk} band={r.band} />

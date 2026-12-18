@@ -24,8 +24,8 @@ jobs:
           - { target: linux-arm64, os: ubuntu-22.04, rust: aarch64-unknown-linux-musl, zig: true, native: false }
           - { target: win32-x64, os: windows-2022, rust: x86_64-pc-windows-msvc, native: true }
           - { target: win32-arm64, os: windows-2022, rust: aarch64-pc-windows-msvc, native: false }
-          - { target: darwin-x64, os: macos-14, rust: x86_64-apple-darwin, native: false }
-          - { target: darwin-arm64, os: macos-14, rust: aarch64-apple-darwin, native: true }
+          - { target: darwin-x64, os: macos-15, rust: x86_64-apple-darwin, native: false }
+          - { target: darwin-arm64, os: macos-15, rust: aarch64-apple-darwin, native: true }
     steps:
       - uses: actions/checkout@v4
 
@@ -55,7 +55,7 @@ jobs:
 
       - name: Analyzer tests
         if: matrix.native
-        run: cargo test --release --locked --target ${{ matrix.rust }}
+        run: cargo test --release --locked # host target: the musl C toolchain only exists inside zigbuild
 
       - name: Extension checks
         working-directory: extension

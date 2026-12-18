@@ -101,15 +101,19 @@ test("activates, analyzes the repo and fills every view", { skip: !ready && "bui
   const hints = s.diagnostics.get(walk.p).filter((d: { severity: number }) => d.severity === fake.DiagnosticSeverity.Hint);
   assert.ok(hints.length > 0, "marks the lines that add the most");
 
-  // Quick fixes: copy a fix prompt, open the dashboard.
-  const extractDoc = { uri: fake.Uri.file(walk.p) };
+  // Quick fixes: copy a fix prompt, open the dashboard, ignore the function.
+  const extractDoc = { uri: fake.Uri.file(walk.p), languageId: "rust", lineCount: extract.length, lineAt: (n: number) => ({ text: extract[n] }) };
   const actions = s.codeActions[0].provideCodeActions(extractDoc, walk.d.range, { diagnostics: [walk.d] });
   assert.deepEqual(actions.map((a: { title: string }) => a.title), [
     "Fix with AI (opens your AI chat)",
     "Copy a fix prompt for your AI assistant",
     "Explain this function in plain words",
     "Show why in the MaintAInable dashboard",
+    "Ignore this function (add a maintainable-ignore comment)",
   ]);
+  const [ins] = actions[4].edit.inserts;
+  assert.equal(ins.position.line, walk.d.range.start.line);
+  assert.equal(ins.text, `${extract[walk.d.range.start.line].match(/^\s*/)![0]}// maintainable-ignore: explain why\n`);
   await s.commands.get(actions[1].command.command)(...actions[1].command.arguments);
   assert.match(s.clipboard, /^Refactor `Walker.walk` in crates\/maintainable-core\/src\/extract.rs \(lines \d+ to \d+\)/);
   assert.match(s.clipboard, /Where the complexity comes from:\n- line \d+: \+\d/);

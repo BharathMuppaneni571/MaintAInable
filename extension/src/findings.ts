@@ -143,3 +143,24 @@ export function fixPrompt(path: string, f: Finding): string {
   );
   return lines.join("\n");
 }
+
+/** How loud a line is in the editor: its background and its end-of-line text. */
+export type Loudness = "refactor" | "review" | "note" | "spot";
+
+const FINDING_KINDS: ReadonlySet<string> = new Set<FindingKind>(["refactor", "review", "complexity"]);
+const INLINE_MAX = 90;
+
+/**
+ * The end-of-line text for a problem, as the editor shows it beside the code.
+ * A function's own name is dropped, since the text sits on that function's line.
+ */
+export function inlineMessage(code: string, message: string): string {
+  const text = FINDING_KINDS.has(code) ? message.slice(message.indexOf(": ") + 2) : message;
+  return text.length > INLINE_MAX ? `${text.slice(0, INLINE_MAX - 1)}…` : text;
+}
+
+/** Severity in the editor, from a problem's code and whether the check calls it a warning. */
+export function loudnessOf(code: string, warning: boolean): Exclude<Loudness, "spot"> {
+  if (code === "refactor") return "refactor";
+  return code === "review" || code === "complexity" || warning ? "review" : "note";
+}

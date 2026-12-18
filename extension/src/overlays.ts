@@ -1,11 +1,13 @@
-// Two optional layers over the editor: a small score chip after each
-// function's first line, and Focus mode, which dims every line that isn't
-// part of a problem.
+// Optional layers over the editor: a small score chip after each function's
+// first line, IntelliJ-style problem lines (a tint and the message after the
+// code), and Focus mode, which dims every line that isn't part of a problem.
 
 import * as vscode from "vscode";
 import { keptLines } from "./focus.ts";
 import { relativePath } from "./model.ts";
-import type { Problems } from "./problems.ts";
+import { type Loudness, inlineMessage, loudnessOf } from "./findings.ts";
+import { type Problems, SOURCE } from "./problems.ts";
+import { FRAME_MS, LIFT_FRAMES, POP_FRAMES, type Pose, phaseAfter, planCrawl } from "./crawl.ts";
 import type { Band } from "./report.ts";
 import type { Store } from "./store.ts";
 
@@ -80,6 +82,318 @@ export class ScoreChips implements vscode.Disposable {
 
   dispose(): void {
     for (const t of Object.values(this.types)) t.dispose();
+    for (const s of this.subs) s.dispose();
+  }
+}
+
+export type HighlightMode = "full" | "message" | "off";
+export type Crawler = "ladybug" | "spider" | "blob" | "mix" | "off";
+const CREATURES = ["ladybug", "spider", "blob"] as const;
+
+// Colors for the pop and lift while a found line rises and settles. The
+// settled state uses the theme colors, so customizations still win. The lift
+// scales the line's colored bar, never the code, so text doesn't move.
+const PALETTE: Record<Loudness, { rgb: string; dark: number; light: number }> = {
+  refactor: { rgb: "229,72,77", dark: 0.28, light: 0.3 },
+  review: { rgb: "217,162,27", dark: 0.22, light: 0.35 },
+  note: { rgb: "55,148,255", dark: 0.125, light: 0.16 },
+  spot: { rgb: "217,162,27", dark: 0.11, light: 0.16 },
+};
+const LOUDNESS = ["refactor", "review", "note", "spot"] as const;
+/** How long a hunt takes when a file opens, and after scrolling to lines not checked yet. */
+const OPEN_MS = 2000;
+const SCROLL_MS = 1000;
+type Types = Record<Loudness, vscode.TextEditorDecorationType>;
+type Texts = Record<Exclude<Loudness, "spot">, vscode.DecorationOptions[]>;
+
+interface RiseTypes {
+  pop: Types;
+  lift: Types;
+  /** A glow on the code of a line while it pops up. */
+  glow: Types;
+}
+
+function makeRiseTypes(light: boolean): RiseTypes {
+  const make = (o: vscode.DecorationRenderOptions) => vscode.window.createTextEditorDecorationType(o);
+  const bg = (loud: Loudness, scale: number) => {
+    const p = PALETTE[loud];
+    return `rgba(${p.rgb},${Math.min(1, (light ? p.light : p.dark) * scale).toFixed(3)})`;
+  };
+  const per = (fn: (loud: Loudness) => vscode.DecorationRenderOptions): Types =>
+    ({ refactor: make(fn("refactor")), review: make(fn("review")), note: make(fn("note")), spot: make(fn("spot")) });
+  // `textDecoration` carries the extra CSS: VS Code has no option for transforms or shadows.
+  return {
+    pop: per((loud) => ({
+      isWholeLine: true,
+      backgroundColor: bg(loud, 2.4),
+      textDecoration: `none; transform: scaleY(1.3); box-shadow: 0 3px 14px rgba(${PALETTE[loud].rgb},0.55); border-radius: 3px; z-index: 2`,
+    })),
+    lift: per((loud) => ({
+      isWholeLine: true,
+      backgroundColor: bg(loud, 1.6),
+      textDecoration: `none; transform: scaleY(1.1); box-shadow: 0 1px 6px rgba(${PALETTE[loud].rgb},0.35); border-radius: 2px`,
+    })),
+    glow: per((loud) => ({ textDecoration: `none; text-shadow: 0 0 8px rgba(${PALETTE[loud].rgb},0.85)` })),
+  };
+}
+
+/** What one open file shows: its problem lines, and when each was found. */
+interface FileState {
+  sig: string;
+  tints: Record<Loudness, vscode.Range[]>;
+  texts: Texts;
+  /** Line to the time it was found; -Infinity for lines shown without a hunt. */
+  found: Map<number, number>;
+}
+
+/**
+ * IntelliJ-style problem lines: a tinted background by severity, and what's
+ * wrong written after the code. Reads MaintAInable's own diagnostics, so it
+ * shows exactly what the Problems panel lists. Colors are theme-overridable.
+ * A little creature hunts for them: each line stays plain until it's found.
+ */
+export class ProblemHighlights implements vscode.Disposable {
+  /** Line tints, and end-of-line text, kept apart so either can be shown alone. */
+  private readonly tints: Types;
+  private readonly texts: Record<Exclude<Loudness, "spot">, vscode.TextEditorDecorationType>;
+  private readonly creature = vscode.window.createTextEditorDecorationType({});
+  private readonly subs: vscode.Disposable[] = [];
+  private readonly rise = new Map<boolean, RiseTypes>();
+  private readonly files = new Map<string, FileState>();
+  private readonly hunts = new Map<vscode.TextEditor, ReturnType<typeof setInterval>>();
+  private readonly scrollWaits = new Map<vscode.TextEditor, ReturnType<typeof setTimeout>>();
+  private readonly media: vscode.Uri;
+
+  constructor(extensionUri: vscode.Uri) {
+    this.media = vscode.Uri.joinPath(extensionUri, "media", "crawlers");
+    const color = (id: string) => new vscode.ThemeColor(`maintainable.${id}`);
+    const tint = (loud: Loudness) => vscode.window.createTextEditorDecorationType({ isWholeLine: true, backgroundColor: color(`${loud}Background`) });
+    const text = (loud: Loudness) =>
+      vscode.window.createTextEditorDecorationType({
+        after: { color: color(`${loud}Foreground`), margin: "0 0 0 2em", fontStyle: "italic" },
+        rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
+      });
+    this.tints = { refactor: tint("refactor"), review: tint("review"), note: tint("note"), spot: tint("spot") };
+    this.texts = { refactor: text("refactor"), review: text("review"), note: text("note") };
+    this.subs.push(
+      vscode.languages.onDidChangeDiagnostics(() => this.refreshAll()),
+      vscode.window.onDidChangeVisibleTextEditors((eds) => {
+        // A file that left the screen is hunted again when it comes back.
+        const visible = new Set(eds.map((ed) => ed.document.uri.toString()));
+        for (const key of this.files.keys()) if (!visible.has(key)) this.files.delete(key);
+        this.refreshAll();
+      }),
+      vscode.window.onDidChangeTextEditorVisibleRanges((e) => this.scrolled(e.textEditor)),
+      vscode.workspace.onDidChangeTextDocument((e) => {
+        // Line numbers shift while typing; hide until the next analysis, like the chips.
+        for (const ed of vscode.window.visibleTextEditors) if (ed.document === e.document) this.clear(ed);
+      }),
+      vscode.workspace.onDidChangeConfiguration((e) => {
+        if (e.affectsConfiguration("maintainable.highlightProblems") || e.affectsConfiguration("maintainable.crawler")) {
+          this.files.clear();
+          this.refreshAll();
+        }
+      }),
+    );
+    this.refreshAll();
+  }
+
+  refreshAll(): void {
+    for (const ed of vscode.window.visibleTextEditors) this.refresh(ed);
+  }
+
+  private get mode(): HighlightMode {
+    return vscode.workspace.getConfiguration("maintainable").get<HighlightMode>("highlightProblems", "full");
+  }
+
+  /** The creature to send, or undefined when lines should simply appear. */
+  private pickCreature(): (typeof CREATURES)[number] | undefined {
+    const choice = vscode.workspace.getConfiguration("maintainable").get<Crawler>("crawler", "ladybug");
+    if (choice === "off" || this.mode !== "full" || vscode.workspace.getConfiguration("workbench").get("reduceMotion") === "on") return undefined;
+    return choice === "mix" ? CREATURES[Math.floor(Math.random() * CREATURES.length)] : choice;
+  }
+
+  private riseTypes(): RiseTypes {
+    const kind = vscode.window.activeColorTheme.kind;
+    const light = kind === vscode.ColorThemeKind.Light || kind === vscode.ColorThemeKind.HighContrastLight;
+    let made = this.rise.get(light);
+    if (!made) this.rise.set(light, (made = makeRiseTypes(light)));
+    return made;
+  }
+
+  private clear(ed: vscode.TextEditor): void {
+    this.stopHunt(ed);
+    this.files.delete(ed.document.uri.toString());
+    for (const t of [...Object.values(this.tints), ...Object.values(this.texts)]) ed.setDecorations(t, []);
+  }
+
+  private stopHunt(ed: vscode.TextEditor): void {
+    const timer = this.hunts.get(ed);
+    if (timer === undefined) return;
+    clearInterval(timer);
+    this.hunts.delete(ed);
+    ed.setDecorations(this.creature, []);
+    for (const types of this.rise.values()) for (const t of [...Object.values(types.pop), ...Object.values(types.lift), ...Object.values(types.glow)]) ed.setDecorations(t, []);
+  }
+
+  /** The visible lines, or around the cursor while a tab that just opened hasn't reported them. */
+  private span(ed: vscode.TextEditor): { from: number; to: number } {
+    const last = ed.document.lineCount - 1;
+    const vis = ed.visibleRanges;
+    const from = vis.length ? vis[0].start.line : 0;
+    const to = vis.length ? vis[vis.length - 1].end.line : 0;
+    if (to - from < 5) {
+      const at = ed.selection.active.line;
+      return { from: Math.max(0, at - 25), to: Math.min(last, at + 25) };
+    }
+    return { from, to: Math.min(to, last) };
+  }
+
+  private refresh(ed: vscode.TextEditor): void {
+    const mode = this.mode;
+    if (mode === "off" || ed.document.isDirty) return this.clear(ed);
+    const tints: Record<Loudness, vscode.Range[]> = { refactor: [], review: [], note: [], spot: [] };
+    const texts: Texts = { refactor: [], review: [], note: [] };
+    const used = new Set<number>();
+    const max = ed.document.lineCount - 1;
+    // Loudest first, so a line with two problems shows the worse one.
+    const rank = (d: vscode.Diagnostic) => (d.severity === vscode.DiagnosticSeverity.Hint ? 9 : d.severity);
+    const ours = vscode.languages.getDiagnostics(ed.document.uri).filter((d) => d.source === SOURCE).sort((a, b) => rank(a) - rank(b));
+    for (const d of ours) {
+      const line = d.range.start.line;
+      if (line > max || used.has(line)) continue;
+      used.add(line);
+      const whole = new vscode.Range(line, 0, line, 0);
+      if (d.severity === vscode.DiagnosticSeverity.Hint) {
+        tints.spot.push(whole);
+        continue;
+      }
+      const code = typeof d.code === "object" ? String(d.code.value) : String(d.code ?? "");
+      const loud = loudnessOf(code, d.severity === vscode.DiagnosticSeverity.Warning);
+      const end = ed.document.lineAt(line).range.end;
+      tints[loud].push(whole);
+      texts[loud].push({ range: new vscode.Range(end, end), renderOptions: { after: { contentText: `■ ${inlineMessage(code, d.message)}` } } });
+    }
+    const key = ed.document.uri.toString();
+    const sig = JSON.stringify([mode, tints, texts]);
+    if (this.files.get(key)?.sig === sig) return this.render(ed);
+    // New or changed problems: hunt for them again from scratch.
+    this.stopHunt(ed);
+    const state: FileState = { sig, tints, texts, found: new Map() };
+    this.files.set(key, state);
+    if (!this.pickCreature()) for (const loud of LOUDNESS) for (const r of tints[loud]) state.found.set(r.start.line, -Infinity);
+    this.render(ed);
+    this.hunt(ed, OPEN_MS);
+  }
+
+  /** After scrolling settles, hunt the lines that came into view and haven't been checked. */
+  private scrolled(ed: vscode.TextEditor): void {
+    clearTimeout(this.scrollWaits.get(ed));
+    this.scrollWaits.set(ed, setTimeout(() => {
+      this.scrollWaits.delete(ed);
+      if (!this.hunts.has(ed)) this.hunt(ed, SCROLL_MS);
+    }, 250));
+  }
+
+  private hunt(ed: vscode.TextEditor, ms: number): void {
+    const state = this.files.get(ed.document.uri.toString());
+    const kind = this.pickCreature();
+    if (!state || !kind || this.hunts.has(ed)) return;
+    const { from, to } = this.span(ed);
+    const inView = (line: number) => line >= from && line <= to;
+    const unfound = (loud: Loudness) => state.tints[loud].map((r) => r.start.line).filter((l) => inView(l) && !state.found.has(l));
+    const targets = (["refactor", "review", "note"] as const).flatMap(unfound);
+    const spots = unfound("spot");
+    // Scrolled onto nothing new: no need to send the creature.
+    if (!targets.length && (ms !== OPEN_MS || !spots.length)) {
+      for (const l of spots) state.found.set(l, -Infinity);
+      return this.render(ed);
+    }
+    const tabSize = typeof ed.options.tabSize === "number" ? ed.options.tabSize : 4;
+    const indent = (line: number) => {
+      const lead = /^\s*/.exec(ed.document.lineAt(line).text)![0];
+      return [...lead].reduce((w, c) => w + (c === "\t" ? tabSize : 1), 0);
+    };
+    const plan = planCrawl(from, to, targets.map((l) => ({ y: l, x: indent(l) + 1 })), ms);
+    const icon = vscode.Uri.joinPath(this.media, `${kind}.svg`);
+    const last = ed.document.lineCount - 1;
+    const arrivals = new Map<number, number[]>();
+    for (const [line, at] of plan.arrivals) arrivals.set(at, [...(arrivals.get(at) ?? []), line]);
+    let frame = 0;
+    const tick = () => {
+      const now = Date.now();
+      const p = plan.poses[frame];
+      if (p) {
+        for (const line of arrivals.get(frame) ?? []) state.found.set(line, now);
+        // Lines that add complexity are found as the creature passes over them.
+        for (const l of spots) if (l <= p.line && !state.found.has(l)) state.found.set(l, now);
+        const onScreen = p.line >= Math.max(0, from - 1) && p.line <= Math.min(last, to + 1);
+        ed.setDecorations(this.creature, onScreen ? [this.creatureAt(p, icon)] : []);
+      } else {
+        ed.setDecorations(this.creature, []);
+        for (const l of [...targets, ...spots]) if (!state.found.has(l)) state.found.set(l, now);
+      }
+      this.render(ed);
+      frame++;
+      const rising = [...state.found.values()].some((t) => now - t < (POP_FRAMES + LIFT_FRAMES) * FRAME_MS);
+      if (!p && !rising) {
+        this.stopHunt(ed);
+        this.render(ed);
+        // Scrolled during the hunt: check what came into view.
+        this.scrolled(ed);
+      }
+    };
+    this.hunts.set(ed, setInterval(tick, FRAME_MS));
+    tick();
+  }
+
+  private creatureAt(p: Pose, icon: vscode.Uri): vscode.DecorationOptions {
+    // Drawn on top of the line, out of the text flow, so the code never moves.
+    const dy = (p.frac * 1.4 - 0.25).toFixed(2);
+    return {
+      range: new vscode.Range(p.line, 0, p.line, 0),
+      renderOptions: {
+        before: {
+          contentIconPath: icon,
+          width: "1.5em",
+          height: "1.5em",
+          margin: `0 0 0 ${p.x}ch`,
+          textDecoration: `none; position: absolute; z-index: 20; pointer-events: none; transform: translateY(${dy}em) rotate(${p.deg}deg)`,
+        },
+      },
+    };
+  }
+
+  /** Draw each problem line as it is now: hidden, rising after it was found, or settled. */
+  private render(ed: vscode.TextEditor): void {
+    const state = this.files.get(ed.document.uri.toString());
+    if (!state) return;
+    const mode = this.mode;
+    const now = Date.now();
+    const phase = (r: vscode.Range) => {
+      const t = state.found.get(r.start.line);
+      return phaseAfter(t === undefined ? undefined : t === -Infinity ? Infinity : Math.floor((now - t) / FRAME_MS));
+    };
+    const rise = this.riseTypes();
+    for (const loud of LOUDNESS) {
+      const lines = state.tints[loud];
+      ed.setDecorations(this.tints[loud], mode === "full" ? lines.filter((r) => phase(r) === "settled") : []);
+      if (!this.hunts.has(ed)) continue;
+      ed.setDecorations(rise.pop[loud], lines.filter((r) => phase(r) === "pop"));
+      ed.setDecorations(rise.lift[loud], lines.filter((r) => phase(r) === "lift"));
+      ed.setDecorations(rise.glow[loud], lines.filter((r) => phase(r) === "pop").map((r) => ed.document.lineAt(r.start.line).range));
+    }
+    // The message appears as its line lifts back down; "message" mode shows it at once.
+    for (const loud of ["refactor", "review", "note"] as const) {
+      ed.setDecorations(this.texts[loud], mode === "message" ? state.texts[loud] : state.texts[loud].filter((o) => ["lift", "settled"].includes(phase(o.range))));
+    }
+  }
+
+  dispose(): void {
+    for (const timer of this.hunts.values()) clearInterval(timer);
+    for (const timer of this.scrollWaits.values()) clearTimeout(timer);
+    for (const types of this.rise.values()) for (const t of [...Object.values(types.pop), ...Object.values(types.lift), ...Object.values(types.glow)]) t.dispose();
+    for (const t of [...Object.values(this.tints), ...Object.values(this.texts), this.creature]) t.dispose();
     for (const s of this.subs) s.dispose();
   }
 }

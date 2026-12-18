@@ -30,11 +30,13 @@ export class StatusItem implements vscode.Disposable {
       this.item.command = "maintainable.analyze";
       this.item.backgroundColor = new vscode.ThemeColor("statusBarItem.warningBackground");
     } else if (report) {
-      this.item.text = `$(pulse) ${statusBarText(report)}`;
+      const moved = this.store.healthChange;
+      this.item.text = `$(pulse) ${statusBarText(report, moved)}`;
       const c = report.changes?.summary;
+      const since = moved ? `Health ${moved > 0 ? "rose" : "fell"} by ${Math.abs(moved)} since the last scan.\n` : "";
       this.item.tooltip = c
-        ? `Changes since ${report.changes?.base}: ${c.refactor} to refactor, ${c.review} to review, ${c.pass} pass.\nClick to open the dashboard.`
-        : "Click to open the dashboard.";
+        ? `${since}Changes since ${report.changes?.base}: ${c.refactor} to refactor, ${c.review} to review, ${c.pass} pass.\nClick to open the dashboard.`
+        : `${since}Click to open the dashboard.`;
       this.item.command = "maintainable.openDashboard";
       if (c && c.refactor > 0) this.item.backgroundColor = new vscode.ThemeColor("statusBarItem.warningBackground");
     } else {
