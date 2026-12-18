@@ -1,0 +1,7 @@
+/target
+node_modules/
+/extension/dist/
+*.vsix
+.maintainable/
+/extension/bin/
+/.remember/

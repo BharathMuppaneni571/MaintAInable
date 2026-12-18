@@ -1,0 +1,90 @@
+# Builds one .vsix per platform, each with the analyzer inside, so the
+# extension works offline from the first start. Runs only by hand or on a
+# version tag, and publishes nothing: the packages are kept as workflow
+# artifacts for download.
+name: Package
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, os: ubuntu-22.04, rust: x86_64-unknown-linux-musl, zig: true, native: true }
+          - { target: linux-arm64, os: ubuntu-22.04, rust: aarch64-unknown-linux-musl, zig: true, native: false }
+          - { target: win32-x64, os: windows-2022, rust: x86_64-pc-windows-msvc, native: true }
+          - { target: win32-arm64, os: windows-2022, rust: aarch64-pc-windows-msvc, native: false }
+          - { target: darwin-x64, os: macos-14, rust: x86_64-apple-darwin, native: false }
+          - { target: darwin-arm64, os: macos-14, rust: aarch64-apple-darwin, native: true }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+
+      - name: Rust target
+        run: rustup update stable && rustup default stable && rustup target add ${{ matrix.rust }}
+
+      - name: Zig, for static Linux builds
+        if: matrix.zig
+        run: |
+          pip install ziglang==0.17.1
+          cargo install cargo-zigbuild --version 0.25.0 --locked
+
+      - name: Build the analyzer
+        shell: bash
+        run: |
+          if [ "${{ matrix.zig }}" = "true" ]; then
+            cargo zigbuild --release --locked -p maintainable --target ${{ matrix.rust }}
+          else
+            cargo build --release --locked -p maintainable --target ${{ matrix.rust }}
+          fi
+
+      - name: Analyzer tests
+        if: matrix.native
+        run: cargo test --release --locked --target ${{ matrix.rust }}
+
+      - name: Extension checks
+        working-directory: extension
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+
+      - name: Package
+        working-directory: extension
+        shell: bash
+        run: |
+          exe=maintainable
+          case "${{ matrix.target }}" in win32-*) exe=maintainable.exe ;; esac
+          node scripts/package.mjs --target ${{ matrix.target }} --binary ../target/${{ matrix.rust }}/release/$exe
+
+      - name: Try the package with the network cut off
+        if: matrix.native && runner.os == 'Linux'
+        working-directory: extension
+        run: MAINTAINABLE_VSIX=$(ls maintainable-*.vsix) unshare -rn npm run test:vsix
+
+      - name: Try the package
+        if: matrix.native && runner.os != 'Linux'
+        working-directory: extension
+        shell: bash
+        run: MAINTAINABLE_VSIX=$(ls maintainable-*.vsix) npm run test:vsix
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: maintainable-${{ matrix.target }}
+          path: extension/maintainable-*.vsix
+          if-no-files-found: error

@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/maintainable-core", "crates/maintainable-cli"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/BharathMuppaneni571/MaintAInable"
+rust-version = "1.82"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3
+panic = "abort"

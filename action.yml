@@ -1,0 +1,70 @@
+name: MaintAInable
+description: Give new and changed code in a pull request a Pass, Review or Refactor verdict, and post it as a comment.
+author: BharathMuppaneni571
+branding:
+  icon: activity
+  color: orange
+
+inputs:
+  base:
+    description: Branch to compare with. Defaults to the pull request's base branch.
+    required: false
+    default: ""
+  comment:
+    description: Post the verdicts as a pull request comment, and keep that one comment up to date.
+    required: false
+    default: "true"
+  fail-on:
+    description: "Fail the job on: refactor (default), review, or none."
+    required: false
+    default: refactor
+  github-token:
+    description: Token used to post the comment. Needs pull-requests write permission.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  refactor:
+    description: Number of new or changed functions that need a refactor.
+    value: ${{ steps.run.outputs.refactor }}
+  review:
+    description: Number that need a review.
+    value: ${{ steps.run.outputs.review }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build the analyzer
+      shell: bash
+      run: |
+        cargo install --quiet --locked --path "$GITHUB_ACTION_PATH/crates/maintainable-cli" --root "$RUNNER_TEMP/maintainable"
+        echo "$RUNNER_TEMP/maintainable/bin" >> "$GITHUB_PATH"
+
+    - name: Check the changes
+      id: run
+      shell: bash
+      env:
+        BASE: ${{ inputs.base || github.base_ref || github.event.repository.default_branch }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/action-run.sh"
+
+    - name: Comment on the pull request
+      if: inputs.comment == 'true' && github.event.pull_request.number
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR: ${{ github.event.pull_request.number }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/action-comment.sh" "$RUNNER_TEMP/maintainable.md"
+
+    - name: Pass or fail
+      shell: bash
+      env:
+        FAIL_ON: ${{ inputs.fail-on }}
+        REFACTOR: ${{ steps.run.outputs.refactor }}
+        REVIEW: ${{ steps.run.outputs.review }}
+      run: |
+        if [ "$FAIL_ON" != none ] && [ "$REFACTOR" -gt 0 ]; then
+          echo "::error::$REFACTOR new or changed functions need a refactor."; exit 1
+        fi
+        if [ "$FAIL_ON" = review ] && [ "$REVIEW" -gt 0 ]; then
+          echo "::error::$REVIEW new or changed functions need a review."; exit 1
+        fi

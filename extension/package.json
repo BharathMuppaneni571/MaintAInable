@@ -1,0 +1,406 @@
+{
+  "name": "maintainable",
+  "displayName": "MaintAInable",
+  "description": "Highlights code that will be hard to maintain, says what is wrong and where, and gives new and AI-written code a Pass, Review or Refactor verdict.",
+  "version": "1.0.0",
+  "publisher": "BharathMuppaneni",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#16181d",
+    "theme": "dark"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BharathMuppaneni571/MaintAInable.git",
+    "directory": "extension"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Linters",
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "maintainability",
+    "complexity",
+    "cognitive complexity",
+    "code quality",
+    "ai",
+    "hotspots",
+    "technical debt"
+  ],
+  "main": "./dist/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In Restricted Mode, MaintAInable only uses its bundled analyzer and ignores a custom analyzer path.",
+      "restrictedConfigurations": [
+        "maintainable.binaryPath"
+      ]
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "maintainable.analyze",
+        "title": "Analyze Project",
+        "category": "MaintAInable",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "maintainable.scan",
+        "title": "Scan Workspace",
+        "category": "MaintAInable"
+      },
+      {
+        "command": "maintainable.openDashboard",
+        "title": "Open Dashboard",
+        "category": "MaintAInable",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "maintainable.analyzeFile",
+        "title": "Analyze Current File",
+        "category": "MaintAInable"
+      },
+      {
+        "command": "maintainable.toggleGutter",
+        "title": "Toggle Gutter Markers",
+        "category": "MaintAInable"
+      },
+      {
+        "command": "maintainable.exportReport",
+        "title": "Export Report (HTML or JSON)",
+        "category": "MaintAInable"
+      },
+      {
+        "command": "maintainable.cancel",
+        "title": "Cancel Analysis",
+        "category": "MaintAInable",
+        "icon": "$(stop-circle)"
+      },
+      {
+        "command": "maintainable.reveal",
+        "title": "Go to Function",
+        "category": "MaintAInable"
+      },
+      {
+        "command": "maintainable.showLog",
+        "title": "Show Log",
+        "category": "MaintAInable"
+      },
+      {
+        "command": "maintainable.copyFixPrompt",
+        "title": "Copy Fix Prompt for AI",
+        "category": "MaintAInable"
+      },
+      {
+        "command": "maintainable.checkFunction",
+        "title": "Check Maintainability",
+        "category": "MaintAInable",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "maintainable.fixWithAi",
+        "title": "Fix with AI",
+        "category": "MaintAInable",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "maintainable.explainFunction",
+        "title": "Explain This Function",
+        "category": "MaintAInable",
+        "icon": "$(book)"
+      },
+      {
+        "command": "maintainable.toggleFocus",
+        "title": "Toggle Focus Mode",
+        "category": "MaintAInable",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "maintainable.installHook",
+        "title": "Add Pre-commit Check",
+        "category": "MaintAInable"
+      },
+      {
+        "command": "maintainable.removeHook",
+        "title": "Remove Pre-commit Check",
+        "category": "MaintAInable"
+      },
+      {
+        "command": "maintainable.choosePreset",
+        "title": "Choose How Strict Verdicts Are",
+        "category": "MaintAInable",
+        "icon": "$(settings)"
+      },
+      {
+        "command": "maintainable.setCheck",
+        "title": "Turn a Check On or Off",
+        "category": "MaintAInable"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "maintainable.reveal",
+          "when": "false"
+        },
+        {
+          "command": "maintainable.cancel",
+          "when": "maintainable.running"
+        },
+        {
+          "command": "maintainable.copyFixPrompt",
+          "when": "false"
+        },
+        {
+          "command": "maintainable.checkFunction",
+          "when": "editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/"
+        },
+        {
+          "command": "maintainable.fixWithAi",
+          "when": "editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/"
+        },
+        {
+          "command": "maintainable.explainFunction",
+          "when": "editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/"
+        },
+        {
+          "command": "maintainable.setCheck",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "maintainable.analyze",
+          "when": "view == maintainable.overview && !maintainable.running",
+          "group": "navigation@1"
+        },
+        {
+          "command": "maintainable.cancel",
+          "when": "view == maintainable.overview && maintainable.running",
+          "group": "navigation@1"
+        },
+        {
+          "command": "maintainable.openDashboard",
+          "when": "view == maintainable.overview",
+          "group": "navigation@2"
+        },
+        {
+          "command": "maintainable.choosePreset",
+          "when": "view == maintainable.overview",
+          "group": "1_settings@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "maintainable.checkFunction",
+          "when": "resourceScheme == file && editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/",
+          "group": "1_maintainable@1"
+        },
+        {
+          "command": "maintainable.explainFunction",
+          "when": "resourceScheme == file && editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/",
+          "group": "1_maintainable@2"
+        },
+        {
+          "command": "maintainable.fixWithAi",
+          "when": "resourceScheme == file && editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/",
+          "group": "1_maintainable@3"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "maintainable.toggleFocus",
+          "when": "maintainable.hasReport && editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/",
+          "group": "navigation@90"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "maintainable",
+          "title": "MaintAInable",
+          "icon": "media/logo-white.svg"
+        }
+      ]
+    },
+    "views": {
+      "maintainable": [
+        {
+          "id": "maintainable.overview",
+          "name": "Overview"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "maintainable.overview",
+        "contents": "Find the code that will be hardest to maintain, and get a verdict on what you just wrote.\n[Analyze Project](command:maintainable.analyze)",
+        "when": "!maintainable.hasReport && !maintainable.running"
+      }
+    ],
+    "configuration": {
+      "title": "MaintAInable",
+      "properties": {
+        "maintainable.binaryPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Path to a `maintainable` analyzer binary. Leave empty to use the one that ships with the extension."
+        },
+        "maintainable.analyzeOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Re-analyze after you save a supported file."
+        },
+        "maintainable.compareTo": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Branch or commit that **Changes** compares against, like `main`. Leave empty to compare with your last commit."
+        },
+        "maintainable.historyDays": {
+          "type": "number",
+          "default": 90,
+          "minimum": 1,
+          "description": "Days of git history that count as recent changes."
+        },
+        "maintainable.maxCognitive": {
+          "type": "number",
+          "default": 15,
+          "minimum": 0,
+          "description": "Warn when a function's cognitive complexity is above this."
+        },
+        "maintainable.problems": {
+          "type": "string",
+          "enum": [
+            "all",
+            "changes",
+            "off"
+          ],
+          "default": "all",
+          "enumDescriptions": [
+            "Functions over the complexity limit, and new or changed functions that need a review or refactor.",
+            "Only new or changed functions that need a review or refactor.",
+            "Nothing in the Problems panel."
+          ],
+          "description": "What MaintAInable lists in the Problems panel and underlines in the editor."
+        },
+        "maintainable.showCodeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show verdicts and risk above functions."
+        },
+        "maintainable.showInlineHints": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show where a function's complexity points come from, on the lines inside the function under the cursor."
+        },
+        "maintainable.gutter": {
+          "type": "boolean",
+          "default": true,
+          "description": "Mark risky functions in the gutter."
+        },
+        "maintainable.scoreChips": {
+          "type": "string",
+          "enum": [
+            "all",
+            "risky",
+            "off"
+          ],
+          "default": "all",
+          "enumDescriptions": [
+            "A small risk score after every function's first line.",
+            "Only on warm, hot and critical functions.",
+            "No score chips."
+          ],
+          "description": "Show a risk score chip beside function names."
+        },
+        "maintainable.preset": {
+          "type": "string",
+          "enum": [
+            "fromConfig",
+            "relaxed",
+            "balanced",
+            "strict"
+          ],
+          "default": "fromConfig",
+          "enumDescriptions": [
+            "Use the project's .maintainable.toml (Balanced if it says nothing).",
+            "Only clearly tangled code is flagged. Good for prototypes and scripts.",
+            "The default limits: cognitive complexity over 25 needs a refactor, over 15 a review.",
+            "Smaller functions, fewer parameters, less nesting. Good for libraries and shared code."
+          ],
+          "markdownDescription": "How strict the Pass, Review and Refactor verdicts are. Folder rules in `.maintainable.toml` still apply on top."
+        },
+        "maintainable.checks.security": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Keys or passwords written into the code, `eval`, turned-off certificate checks and SQL built from strings."
+        },
+        "maintainable.checks.imports": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Imports of packages that aren't declared or installed, and local files that don't exist (often a sign of an AI making up a package name)."
+        },
+        "maintainable.checks.deadCode": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Private functions nothing calls, lines after a `return`, and leftover breakpoints or debug output in new code."
+        },
+        "maintainable.checks.comments": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Doc comments that list parameters the function doesn't have, or miss ones it does."
+        },
+        "maintainable.checks.untested": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "New or changed functions that no test mentions, or that `coverage/lcov.info` shows never ran."
+        },
+        "maintainable.checks.dependencies": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Packages added since the comparison point, with the licence and size of the installed copy. Read from this computer only."
+        }
+      }
+    },
+    "keybindings": [
+      {
+        "command": "maintainable.checkFunction",
+        "key": "ctrl+alt+m",
+        "mac": "cmd+alt+m",
+        "when": "editorTextFocus && editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p webview",
+    "test": "node --test --experimental-strip-types test/*.test.ts",
+    "test:vsix": "node --test --experimental-strip-types test/vsix.test.ts",
+    "package": "node scripts/package.mjs",
+    "preview": "node scripts/preview.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/vscode": "1.85.0",
+    "d3-hierarchy": "3.1.2",
+    "@types/d3-hierarchy": "3.1.7",
+    "esbuild": "0.28.2",
+    "preact": "10.29.8",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,52 @@
+// The status bar item: project health and what the latest changes need.
+
+import * as vscode from "vscode";
+import { statusBarText } from "./model.ts";
+import type { Store } from "./store.ts";
+
+export class StatusItem implements vscode.Disposable {
+  private readonly item = vscode.window.createStatusBarItem("maintainable.status", vscode.StatusBarAlignment.Left, 50);
+  private readonly store: Store;
+  private readonly sub: vscode.Disposable;
+
+  constructor(store: Store) {
+    this.store = store;
+    this.item.name = "MaintAInable";
+    this.item.command = "maintainable.openDashboard";
+    this.sub = store.onDidChange(() => this.render());
+    this.render();
+  }
+
+  private render(): void {
+    const { state, report } = this.store;
+    this.item.backgroundColor = undefined;
+    if (state.kind === "running") {
+      this.item.text = "$(loading~spin) MaintAInable";
+      this.item.tooltip = state.message ?? "Analyzing…";
+      this.item.command = "maintainable.cancel";
+    } else if (state.kind === "error") {
+      this.item.text = "$(warning) MaintAInable";
+      this.item.tooltip = `${state.message}\nClick to try again.`;
+      this.item.command = "maintainable.analyze";
+      this.item.backgroundColor = new vscode.ThemeColor("statusBarItem.warningBackground");
+    } else if (report) {
+      this.item.text = `$(pulse) ${statusBarText(report)}`;
+      const c = report.changes?.summary;
+      this.item.tooltip = c
+        ? `Changes since ${report.changes?.base}: ${c.refactor} to refactor, ${c.review} to review, ${c.pass} pass.\nClick to open the dashboard.`
+        : "Click to open the dashboard.";
+      this.item.command = "maintainable.openDashboard";
+      if (c && c.refactor > 0) this.item.backgroundColor = new vscode.ThemeColor("statusBarItem.warningBackground");
+    } else {
+      this.item.text = "$(pulse) MaintAInable";
+      this.item.tooltip = "Click to analyze this project.";
+      this.item.command = "maintainable.analyze";
+    }
+    this.item.show();
+  }
+
+  dispose(): void {
+    this.sub.dispose();
+    this.item.dispose();
+  }
+}
