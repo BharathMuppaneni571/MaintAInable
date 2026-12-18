@@ -1,7 +1,9 @@
 // The status bar item: project health and what the latest changes need.
 
 import * as vscode from "vscode";
-import { statusBarText } from "./model.ts";
+import { topFindings } from "./findings.ts";
+import { relativePath, statusBarText } from "./model.ts";
+import type { Problems } from "./problems.ts";
 import type { Store } from "./store.ts";
 
 export class StatusItem implements vscode.Disposable {
@@ -44,9 +46,9 @@ export class StatusItem implements vscode.Disposable {
       const c = report.changes?.summary;
       const since = moved ? `Health ${moved > 0 ? "rose" : "fell"} by ${Math.abs(moved)} since the last scan.\n` : "";
       this.item.tooltip = c
-        ? `${since}Changes since ${report.changes?.base}: ${c.refactor} to refactor, ${c.review} to review, ${c.pass} pass.\nClick to open the dashboard.`
-        : `${since}Click to open the dashboard.`;
-      this.item.command = "maintainable.openDashboard";
+        ? `${since}Changes since ${report.changes?.base}: ${c.refactor} to refactor, ${c.review} to review, ${c.pass} pass.\nClick for this file's top problems and the dashboard.`
+        : `${since}Click for this file's top problems and the dashboard.`;
+      this.item.command = "maintainable.statusMenu";
       if (c && c.refactor > 0) this.item.backgroundColor = new vscode.ThemeColor("statusBarItem.warningBackground");
     } else {
       this.item.text = "$(pulse) MaintAInable";
@@ -68,4 +70,36 @@ export class StatusItem implements vscode.Disposable {
     this.sub.dispose();
     this.item.dispose();
   }
+}
+
+type MenuItem = vscode.QuickPickItem & { run?: () => unknown };
+
+/**
+ * What a click on the status bar offers: the open file's top three problems
+ * to jump to, then the dashboard, and pausing. Resolves with the picked label, for tests.
+ */
+export async function statusMenu(store: Store, problems: Problems): Promise<string | undefined> {
+  const items: MenuItem[] = [];
+  const doc = vscode.window.activeTextEditor?.document;
+  const rel = doc?.uri.scheme === "file" && store.root ? relativePath(store.root, doc.uri.fsPath) : undefined;
+  if (doc && rel !== undefined) {
+    const top = topFindings(problems.inFile(rel));
+    items.push({ label: top.length ? "In this file" : "Nothing to fix in this file", kind: vscode.QuickPickItemKind.Separator });
+    for (const f of top) {
+      const icon = f.kind === "refactor" ? "$(error)" : "$(warning)";
+      items.push({
+        label: `${icon} ${f.qualifiedName}`,
+        description: `line ${f.line + 1}`,
+        detail: f.reasons[0],
+        run: () => vscode.commands.executeCommand("maintainable.reveal", { path: rel, range: { startLine: f.line, startChar: f.startChar, endLine: f.endLine, endChar: 0 } }),
+      });
+    }
+  }
+  items.push({ label: "MaintAInable", kind: vscode.QuickPickItemKind.Separator });
+  items.push({ label: "$(graph) Open Dashboard", run: () => vscode.commands.executeCommand("maintainable.openDashboard") });
+  if (store.isPaused()) items.push({ label: "$(debug-continue) Resume", run: () => vscode.commands.executeCommand("maintainable.resume") });
+  else items.push({ label: "$(debug-pause) Pause…", run: () => vscode.commands.executeCommand("maintainable.pause") });
+  const picked = await vscode.window.showQuickPick(items, { title: "MaintAInable", placeHolder: "Jump to a problem, or open the dashboard" });
+  await picked?.run?.();
+  return picked?.label;
 }

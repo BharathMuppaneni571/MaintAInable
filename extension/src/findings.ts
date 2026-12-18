@@ -164,3 +164,10 @@ export function loudnessOf(code: string, warning: boolean): Exclude<Loudness, "s
   if (code === "refactor") return "refactor";
   return code === "review" || code === "complexity" || warning ? "review" : "note";
 }
+
+const KIND_RANK: Record<FindingKind, number> = { refactor: 0, review: 1, complexity: 2 };
+
+/** The `n` findings to fix first in a file: refactors, then reviews, then the rest, top to bottom. */
+export function topFindings(list: readonly Finding[], n = 3): Finding[] {
+  return [...list].sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || a.line - b.line).slice(0, n);
+}

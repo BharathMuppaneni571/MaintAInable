@@ -89,6 +89,7 @@ const vscode = {
   CodeLens: class { constructor(range, command) { this.range = range; this.command = command; } },
   Hover: class { constructor(contents, range) { this.contents = contents; this.range = range; } },
   StatusBarAlignment: { Left: 1, Right: 2 },
+  QuickPickItemKind: { Separator: -1, Default: 0 },
   ProgressLocation: { SourceControl: 1, Window: 10, Notification: 15 },
   ConfigurationTarget: { Global: 1, Workspace: 2 },
   ViewColumn: { Active: -1, One: 1 },

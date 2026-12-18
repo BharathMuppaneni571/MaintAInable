@@ -18,7 +18,7 @@ Everything runs on your computer. Your code is never uploaded. See [Privacy](#pr
 - **In the editor:** the verdict and risk above each function, a risk score beside its name, colored gutter marks, and small hints on the lines that add complexity.
 - **A dashboard** with the project's health, how it moved over time, a heatmap of every file, a sortable list, and the 10 riskiest functions.
 - **Six extra checks** for problems AI-written code often has, like made-up package names and keys written into the code. See [Other checks](#other-checks).
-- **A sidebar and status bar** that show what to look at first.
+- **A sidebar and status bar** that show what to look at first. **Next up** at the top of the sidebar names the one function to fix first, with a Fix with AI button beside it, and the health line shows a small trend of your recent scans.
 
 Works with TypeScript, JavaScript (including JSX and TSX), Python, Rust, Go, Java and C#.
 
@@ -33,7 +33,7 @@ Git history makes the results better, because code that changes often and is als
 
 ## The dashboard
 
-Open it with **MaintAInable: Open Dashboard**, or by clicking `Health N` in the status bar.
+Open it with **MaintAInable: Open Dashboard**, or from the menu that opens when you click `Health N` in the status bar. That menu also lists the open file's three worst problems and has Pause.
 
 ![The dashboard: a health ring of 72, a health-over-time line, a heatmap of files colored by risk, and the details of the riskiest file](media/dashboard.png)
 
@@ -123,6 +123,8 @@ All commands are under **MaintAInable** in the Command Palette.
 | Fix with AI | Asks your AI chat to fix the function under the cursor. |
 | Explain This Function | Why the function got its score, in plain words. |
 | Open Dashboard | Health, heatmap, list, worst 10 and history. |
+| Show This File's Top Problems | The open file's worst problems, the dashboard and Pause, in one list. Also opens when you click `Health N`. |
+| Fix Next Up with AI | Asks your AI chat to fix the function shown as Next up. |
 | Analyze Project / Scan Workspace | Analyze again now. Scan also tells you what it found. |
 | Analyze Current File | Analyze just the open file. |
 | Toggle Focus Mode | Dim everything except what needs attention. |

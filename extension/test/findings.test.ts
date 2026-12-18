@@ -92,3 +92,10 @@ test("end-of-line text and severity for the editor", () => {
   assert.equal(loudnessOf("security", true), "review");
   assert.equal(loudnessOf("untested", false), "note");
 });
+
+test("top findings: refactors, then reviews, then the rest, top to bottom", async () => {
+  const { topFindings } = await import("../src/findings.ts");
+  const f = (id: string, kind: "refactor" | "review" | "complexity", line: number) => ({ id, kind, line } as unknown as Parameters<typeof topFindings>[0][number]);
+  const picked = topFindings([f("c", "complexity", 1), f("r2", "review", 9), f("x", "refactor", 30), f("r1", "review", 5)]);
+  assert.deepEqual(picked.map((p) => p.id), ["x", "r1", "r2"]);
+});

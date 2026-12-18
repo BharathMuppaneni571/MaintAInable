@@ -154,6 +154,17 @@
         "category": "MaintAInable"
       },
       {
+        "command": "maintainable.statusMenu",
+        "title": "Show This File's Top Problems",
+        "category": "MaintAInable"
+      },
+      {
+        "command": "maintainable.fixNextUp",
+        "title": "Fix Next Up with AI",
+        "category": "MaintAInable",
+        "icon": "$(sparkle)"
+      },
+      {
         "command": "maintainable.pause",
         "title": "Pause",
         "category": "MaintAInable",
@@ -201,6 +212,14 @@
           "when": "false"
         },
         {
+          "command": "maintainable.statusMenu",
+          "when": "maintainable.hasReport"
+        },
+        {
+          "command": "maintainable.fixNextUp",
+          "when": "maintainable.hasReport"
+        },
+        {
           "command": "maintainable.pause",
           "when": "!maintainable.paused"
         }
@@ -235,6 +254,13 @@
           "command": "maintainable.resume",
           "when": "view == maintainable.overview && maintainable.paused",
           "group": "navigation@0"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "maintainable.fixNextUp",
+          "when": "view == maintainable.overview && viewItem == nextUp",
+          "group": "inline"
         }
       ],
       "editor/context": [

@@ -98,3 +98,33 @@ test("limits follow the preset, and the meter fills up to the refactor mark", as
   assert.equal(meter(40, 25), "▰▰▰▰▰▰▰▰▰▰ ▲");
   assert.equal(meter(5, 10), "▰▰▰▰▰▱▱▱▱▱");
 });
+
+test("sparkline scales between its own low and high", async () => {
+  const { sparkline } = await import("../src/model.ts");
+  assert.equal(sparkline([]), "");
+  assert.equal(sparkline([50]), "");
+  assert.equal(sparkline([40, 60]), "▁█");
+  assert.equal(sparkline([50, 50, 50]), "▄▄▄");
+  assert.equal(sparkline([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], 12).length, 12);
+});
+
+test("next up: a refactor first, then a review, then the riskiest critical code", async () => {
+  const { ReportIndex, nextUp } = await import("../src/model.ts");
+  const fn = (id: string, risk: number, extra = {}) => ({
+    id, name: id, qualifiedName: id, range: { startLine: 1, startChar: 0, endLine: 9, endChar: 0 }, risk, band: risk >= 80 ? "critical" : "cool",
+    reasons: [`${id} is risky`], metrics: { cognitive: 1, cyclomatic: 1, nesting: 1, sloc: 10, params: 0 }, increments: [], ...extra,
+  });
+  const change = (id: string, verdict: string, extra = {}) => ({
+    id, path: "a.ts", name: id, qualifiedName: id, status: "changed", verdict, reasons: [`${id}: ${verdict}`],
+    range: { startLine: 1, startChar: 0, endLine: 9, endChar: 0 }, metrics: { cognitive: 1, cyclomatic: 1, nesting: 1, sloc: 10, params: 0 }, ...extra,
+  });
+  const report = (changes: unknown[], fns: unknown[]) => new ReportIndex({
+    files: [{ path: "a.ts", functions: fns }],
+    changes: { base: "HEAD", summary: { pass: 0, review: 0, refactor: 0 }, functions: changes },
+  } as unknown as Report);
+  assert.equal(nextUp(report([change("r", "review"), change("f", "refactor")], []))?.id, "f");
+  assert.equal(nextUp(report([change("f", "refactor", { ignored: "on purpose" }), change("r", "review")], []))?.why, "r: review");
+  const risky = nextUp(report([change("p", "pass")], [fn("hot", 85), fn("calm", 20), fn("(top level)", 95)]));
+  assert.deepEqual([risky?.id, risky?.kind, risky?.path], ["hot", "risk", "a.ts"]);
+  assert.equal(nextUp(report([], [fn("calm", 20)])), undefined);
+});

@@ -1,6 +1,6 @@
 // Pure helpers over a report: no vscode imports, so they run in plain Node tests.
 
-import type { Band, ChangedFunction, FileReport, FunctionReport, Issue, Report, Verdict } from "./report.ts";
+import type { Band, ChangedFunction, FileReport, FunctionReport, Issue, Range, Report, Verdict } from "./report.ts";
 
 export function bandOf(risk: number): Band {
   if (risk >= 80) return "critical";
@@ -127,4 +127,41 @@ export function missingBinaryMessage(platform: string, arch: string): string {
   return (PLATFORMS as readonly string[]).includes(target)
     ? `The MaintAInable analyzer for ${target} is missing from this install. Reinstall the extension, or set maintainable.binaryPath to a maintainable binary.`
     : `MaintAInable doesn't include an analyzer for ${target} yet. Build one with \`cargo build --release\` from the repository and set maintainable.binaryPath to it.`;
+}
+
+const SPARK = "▁▂▃▄▅▆▇█";
+
+/** A text sparkline of the last `width` values, scaled between their own low and high. */
+export function sparkline(values: readonly number[], width = 12): string {
+  const recent = values.slice(-width);
+  if (recent.length < 2) return "";
+  const low = Math.min(...recent);
+  const span = Math.max(...recent) - low;
+  return recent.map((v) => SPARK[span === 0 ? 3 : Math.round(((v - low) / span) * (SPARK.length - 1))]).join("");
+}
+
+export interface NextUp {
+  id: string;
+  path: string;
+  name: string;
+  range: Range;
+  /** Why it comes first, in a few words. */
+  why: string;
+  kind: "refactor" | "review" | "risk";
+}
+
+/**
+ * The one function to fix next: new or changed code that needs a refactor,
+ * then one that needs a review, then the riskiest critical code. Ignored
+ * functions and top-level code never come up.
+ */
+export function nextUp(index: ReportIndex): NextUp | undefined {
+  const changes = (index.report.changes?.functions ?? []).filter((c) => !c.ignored && c.qualifiedName !== "(top level)");
+  for (const verdict of ["refactor", "review"] as const) {
+    const c = changes.find((x) => x.verdict === verdict);
+    if (c) return { id: c.id, path: c.path, name: c.qualifiedName, range: c.range, why: c.reasons[0] ?? verdictLabel(verdict), kind: verdict };
+  }
+  const hot = index.hotspots(50, 80).find((h) => !h.fn.ignored && h.fn.qualifiedName !== "(top level)");
+  if (!hot) return undefined;
+  return { id: hot.fn.id, path: hot.file.path, name: hot.fn.qualifiedName, range: hot.fn.range, why: hot.fn.reasons[0] ?? `risk ${hot.fn.risk}`, kind: "risk" };
 }

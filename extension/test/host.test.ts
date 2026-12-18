@@ -62,12 +62,18 @@ test("activates, analyzes the repo and fills every view", { skip: !ready && "bui
 
   const status = s.statusItems[0];
   assert.match(status.text, /^\$\(pulse\) Health \d+/);
+  assert.equal(status.command, "maintainable.statusMenu");
 
   const tree = s.treeProviders.get("maintainable.overview");
   const sections = tree.getChildren().map((n: unknown) => tree.getTreeItem(n).label);
   assert.ok(sections.some((l: string) => l.startsWith("Riskiest functions")), sections.join(", "));
   assert.ok(sections.some((l: string) => l.startsWith("Project")), sections.join(", "));
   assert.ok(sections.some((l: string) => l.startsWith("Other checks")), sections.join(", "));
+  // Next up sits on top: the one thing worth fixing first, with its fix button.
+  const next = tree.getTreeItem(tree.getChildren()[0]);
+  assert.equal(next.contextValue, "nextUp");
+  assert.match(next.label, /^Next up: /);
+  assert.equal(next.command.command, "maintainable.reveal");
 
   // CodeLens and hover on the file with the riskiest function, which is critical.
   const hotspots = tree.getChildren().find((n: { id?: string }) => n.id === "hotspots");
@@ -166,6 +172,17 @@ test("activates, analyzes the repo and fills every view", { skip: !ready && "bui
   assert.match(explained, /lines of code and takes \d+ parameters?\./);
   assert.match(explained, /Nothing was sent anywhere/);
   assert.equal(s.untitled.at(-1).language, "markdown");
+
+  // The status bar menu: this file's worst problems first, then the dashboard and Pause.
+  let menu: { label: string; kind?: number }[] = [];
+  s.pick = (items: { label: string; kind?: number }[]) => { menu = items; return undefined; };
+  assert.equal(await s.commands.get("maintainable.statusMenu")(), undefined);
+  s.pick = undefined;
+  const labels = menu.map((i) => i.label);
+  assert.equal(labels[0], "In this file");
+  assert.ok(labels.includes("$(error) Walker.walk") || labels.includes("$(warning) Walker.walk"), labels.join(", "));
+  assert.ok(labels.includes("$(graph) Open Dashboard"));
+  assert.ok(labels.includes("$(debug-pause) Pause…"));
 
   // Focus mode keeps the flagged function's lines bright and dims the rest.
   const dimmed: unknown[][] = [];

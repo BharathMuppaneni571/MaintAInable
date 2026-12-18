@@ -9,9 +9,9 @@ import { Dashboard } from "./dashboard.ts";
 import { Decorations, Hovers, Lenses } from "./editor.ts";
 import { renderHtmlReport } from "./htmlReport.ts";
 import { type Snapshot, addSnapshot, parseSnapshots, snapshotOf } from "./history.ts";
-import { relativePath } from "./model.ts";
+import { nextUp, relativePath } from "./model.ts";
 import type { Report } from "./report.ts";
-import { StatusItem } from "./status.ts";
+import { StatusItem, statusMenu } from "./status.ts";
 import { Store } from "./store.ts";
 import { FixActions, Problems, copyFixPrompt, ignoreFunction } from "./problems.ts";
 import { OverviewTree, type RevealArgs } from "./tree.ts";
@@ -86,6 +86,11 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("maintainable.setCheck", (setting: unknown, on: unknown) => setCheck(setting, on)),
     vscode.commands.registerCommand("maintainable.choosePreset", () => choosePreset(store)),
     vscode.commands.registerCommand("maintainable.reveal", (args: RevealArgs) => reveal(store, args)),
+    vscode.commands.registerCommand("maintainable.statusMenu", () => statusMenu(store, problems)),
+    vscode.commands.registerCommand("maintainable.fixNextUp", () => {
+      const next = store.index && nextUp(store.index);
+      return next && vscode.commands.executeCommand("maintainable.fixWithAi", next.path, next.id);
+    }),
     vscode.commands.registerCommand("maintainable.ignoreFunction", (rel?: unknown, id?: unknown) => ignoreFunction(store, rel, id)),
     vscode.commands.registerCommand("maintainable.pause", () => pause.pick()),
     vscode.commands.registerCommand("maintainable.resume", async () => {

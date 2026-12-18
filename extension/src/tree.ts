@@ -2,7 +2,8 @@
 
 import * as vscode from "vscode";
 import { bandIcon, verdictIcon } from "./colors.ts";
-import { type ReportIndex, metricLine, plural, verdictLabel } from "./model.ts";
+import { type NextUp, type ReportIndex, metricLine, nextUp, plural, sparkline, verdictLabel } from "./model.ts";
+import { type Snapshot, healthChange } from "./history.ts";
 import { type CheckInfo, enabledChecks, issueCounts, visibleIssues } from "./checks.ts";
 import type { ChangedFunction, FileReport, FunctionReport, Issue, Range, Report } from "./report.ts";
 import type { Store } from "./store.ts";
@@ -17,7 +18,8 @@ type Node =
   | { kind: "fact"; label: string; description?: string; icon: string; tooltip?: string }
   | { kind: "skippedGroup" }
   | { kind: "skipped"; path: string; reason: string }
-  | { kind: "paused"; description: string };
+  | { kind: "paused"; description: string }
+  | { kind: "nextUp"; next: NextUp };
 
 export interface RevealArgs {
   path: string;
@@ -54,7 +56,10 @@ export class OverviewTree implements vscode.TreeDataProvider<Node> {
     // While paused the sidebar says so, and one click brings everything back.
     if (!node && this.store.isPaused()) return [{ kind: "paused", description: this.store.pauseDescription ?? "Paused." }];
     if (!index) return [];
-    if (!node) return rootSections(index.report, this.issues(index));
+    if (!node) {
+      const next = nextUp(index);
+      return [...(next ? [{ kind: "nextUp", next } as Node] : []), ...rootSections(index.report, this.issues(index))];
+    }
     switch (node.kind) {
       case "section":
         if (node.id === "changes") return changeNodes(index.report.changes?.functions ?? []);
@@ -76,7 +81,7 @@ export class OverviewTree implements vscode.TreeDataProvider<Node> {
     const r = this.store.report!;
     const s = r.summary;
     const facts: Node[] = [
-      { kind: "fact", label: `Health ${s.health}`, description: "out of 100", icon: "pulse", tooltip: "100 minus the average risk of the riskiest fifth of functions, weighted by length." },
+      { kind: "fact", label: `Health ${s.health}`, description: healthTrend(this.store.history), icon: "pulse", tooltip: "100 minus the average risk of the riskiest fifth of functions, weighted by length. The line shows the last scans, oldest first." },
       { kind: "fact", label: plural(s.functions, "function"), description: `${plural(s.files, "file")} · ${s.sloc.toLocaleString()} lines`, icon: "symbol-method" },
       { kind: "fact", label: `${s.bands.critical} critical · ${s.bands.hot} hot`, description: `${s.bands.warm} warm · ${s.bands.cool} cool`, icon: "flame" },
     ];
@@ -117,6 +122,8 @@ export class OverviewTree implements vscode.TreeDataProvider<Node> {
       }
       case "skipped":
         return plainItem(node.path, node.reason, "file");
+      case "nextUp":
+        return nextUpItem(node.next);
       case "paused": {
         const item = plainItem("MaintAInable is paused", "click to resume", "debug-pause", `${node.description} No analysis, highlights or problems until you resume.`);
         item.id = "paused";
@@ -204,6 +211,28 @@ function hotspotItem({ file, fn }: { file: FileReport; fn: FunctionReport }): vs
   item.tooltip = new vscode.MarkdownString([head, "", ...fn.reasons.map((r) => `- ${r}`), "", metricLine(fn.metrics)].join("\n"));
   item.command = reveal(file.path, fn.range);
   return item;
+}
+
+/** "Next up": the one function to fix first, with Fix with AI beside it. */
+function nextUpItem(n: NextUp): vscode.TreeItem {
+  const item = new vscode.TreeItem(`Next up: ${n.name}`, vscode.TreeItemCollapsibleState.None);
+  item.id = "nextUp";
+  item.contextValue = "nextUp";
+  item.iconPath = n.kind === "risk" ? bandIcon("critical", "flame") : verdictIcon(n.kind);
+  item.description = n.why;
+  const head = n.kind === "risk" ? "The riskiest code in the project" : `New or changed code that needs a ${n.kind}`;
+  item.tooltip = new vscode.MarkdownString(`**${head}**\n\n${n.why}\n\n\`${n.path}:${n.range.startLine + 1}\``);
+  item.command = reveal(n.path, n.range);
+  return item;
+}
+
+/** "out of 100", then a line of the last scans and the change over a week, when there's history. */
+function healthTrend(history: readonly Snapshot[]): string {
+  const line = sparkline(history.map((h) => h.health));
+  if (!line) return "out of 100";
+  const week = healthChange(history, 7);
+  const moved = week && week.change !== 0 ? ` ${week.change > 0 ? "+" : ""}${week.change}` : "";
+  return `${line}${moved}`;
 }
 
 function plainItem(label: string, description: string | undefined, icon: string, tooltip?: string): vscode.TreeItem {
