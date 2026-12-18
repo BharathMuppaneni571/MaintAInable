@@ -47,6 +47,7 @@ const state = {
   executed: [],
   context: {},
   treeProviders: new Map(),
+  treeViews: new Map(),
   codeLens: [],
   hovers: [],
   statusItems: [],
@@ -115,6 +116,7 @@ const vscode = {
     createStatusBarItem() { const item = { text: "", show() { this.visible = true; }, dispose() {} }; state.statusItems.push(item); return item; },
     createTextEditorDecorationType(opts) { return { opts, dispose() {} }; },
     registerTreeDataProvider(id, p) { state.treeProviders.set(id, p); return { dispose() {} }; },
+    createTreeView(id, { treeDataProvider }) { const view = { badge: undefined, dispose() {} }; state.treeProviders.set(id, treeDataProvider); state.treeViews.set(id, view); return view; },
     showInformationMessage(m) { state.messages.push(["info", m]); return Promise.resolve(); },
     showWarningMessage(m) { state.messages.push(["warn", m]); return Promise.resolve(); },
     showErrorMessage(m) { state.messages.push(["error", m]); return Promise.resolve(); },
@@ -159,6 +161,7 @@ const vscode = {
     },
     asRelativePath(p) { return state.workspaceRoot ? path.relative(state.workspaceRoot, p) : p; },
     onDidSaveTextDocument: noopEvent,
+    createFileSystemWatcher() { return { onDidChange: noopEvent, onDidCreate: noopEvent, onDidDelete: noopEvent, dispose() {} }; },
     onDidChangeTextDocument: state.events.textDocument.event,
     async openTextDocument(opts) {
       if (opts instanceof Uri) {

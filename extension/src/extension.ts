@@ -4,7 +4,11 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { FixWithAi, explainFunction, preCommitHook } from "./actions.ts";
-import { AnalyzerError, analyzeFile, analyzeProject } from "./analyzer.ts";
+import { AnalyzerError, analyzeFile, analyzeProject, runAnalyzer } from "./analyzer.ts";
+import { noteBigEdit } from "./agentNote.ts";
+import { registerChat } from "./chat.ts";
+import { type Marks, addMarks, marksOf, parseMarks, recap } from "./recap.ts";
+import { CommitCheckView } from "./scm.ts";
 import { Dashboard } from "./dashboard.ts";
 import { Decorations, Hovers, Lenses } from "./editor.ts";
 import { renderHtmlReport } from "./htmlReport.ts";
@@ -50,6 +54,8 @@ export function activate(context: vscode.ExtensionContext): void {
     new ScoreChips(store),
     new ProblemHighlights(context.extensionUri),
     new StatusItem(store),
+    new CommitCheckView(store),
+    ...[registerChat(context, store)].filter((d): d is vscode.Disposable => d !== undefined),
     vscode.window.registerTreeDataProvider("maintainable.overview", tree),
     vscode.languages.registerCodeLensProvider(SELECTOR, new Lenses(store)),
     vscode.languages.registerHoverProvider(SELECTOR, new Hovers(store)),
@@ -86,6 +92,8 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand("maintainable.ignoreFunction", (rel?: unknown, id?: unknown) => ignoreFunction(store, rel, id)),
     vscode.commands.registerCommand("maintainable.pause", () => pause.pick()),
+    vscode.commands.registerCommand("maintainable.weeklyRecap", () => weeklyRecap(runner, store)),
+    vscode.commands.registerCommand("maintainable.saveBadge", () => saveBadge(context, store)),
     vscode.commands.registerCommand("maintainable.resume", async () => {
       await pause.resume();
       void vscode.window.showInformationMessage("MaintAInable resumed.");
@@ -256,7 +264,10 @@ class Runner implements vscode.Disposable {
         },
       );
       this.store.history = await this.recordHistory(root, report);
+      this.store.marks = await this.recordMarks(root, report);
+      const prev = this.store.root === root ? this.store.index : undefined;
       this.store.setReport(root, report);
+      noteBigEdit(this.store, prev);
       for (const e of report.errors) this.log.appendLine(`${e.path}: ${e.message}`);
       await this.saveLast(report);
     } catch (e) {
@@ -317,6 +328,26 @@ class Runner implements vscode.Disposable {
     return list;
   }
 
+  /** Each function's risk once a day, kept on disk for the weekly recap. */
+  private async recordMarks(root: string, report: Report): Promise<Marks[]> {
+    const dir = path.join(this.context.globalStorageUri.fsPath, "history");
+    const file = path.join(dir, `${Buffer.from(root).toString("base64url").slice(-48)}.marks.json`);
+    let list: Marks[] = [];
+    try {
+      list = parseMarks(await fs.readFile(file, "utf8"));
+    } catch {
+      // First run for this project.
+    }
+    list = addMarks(list, marksOf(report));
+    try {
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(file, JSON.stringify(list));
+    } catch {
+      // The recap is a nice-to-have; the analysis still stands.
+    }
+    return list;
+  }
+
   private lastPath(): string {
     return path.join(this.context.globalStorageUri.fsPath, "last-report.json");
   }
@@ -351,6 +382,46 @@ async function reveal(store: Store, args: RevealArgs): Promise<void> {
     editor.revealRange(new vscode.Range(r.startLine, 0, r.endLine, 0), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
   } catch {
     void vscode.window.showWarningMessage(`Couldn't open ${args.path}. It may have moved since the last analysis.`);
+  }
+}
+
+/** The last week, as a Markdown page made on this computer. Resolves with its text, for tests. */
+async function weeklyRecap(runner: Runner, store: Store): Promise<string | undefined> {
+  if (!store.report) await runner.analyze({ visible: true });
+  const report = store.report;
+  if (!report || !store.root) return undefined;
+  const text = recap(report, store.history, store.marks, path.basename(store.root));
+  const doc = await vscode.workspace.openTextDocument({ language: "markdown", content: text });
+  await vscode.window.showTextDocument(doc, { preview: true });
+  void vscode.commands.executeCommand("markdown.showPreview", doc.uri);
+  return text;
+}
+
+/** A health badge for the README, written by the analyzer with no online service. */
+async function saveBadge(context: vscode.ExtensionContext, store: Store): Promise<void> {
+  const report = store.report;
+  if (!report || !store.root) {
+    void vscode.window.showInformationMessage("Analyze the project first, then save a badge.");
+    return;
+  }
+  const target = await vscode.window.showSaveDialog({
+    defaultUri: vscode.Uri.file(path.join(store.root, "maintainable-badge.svg")),
+    filters: { "SVG image": ["svg"] },
+  });
+  if (!target) return;
+  const tmp = path.join(context.globalStorageUri.fsPath, "badge-report.json");
+  try {
+    await fs.mkdir(context.globalStorageUri.fsPath, { recursive: true });
+    await fs.writeFile(tmp, JSON.stringify(report));
+    await runAnalyzer(context, ["badge", "--report", tmp, "--out", target.fsPath, store.root], store.root);
+    const rel = path.relative(store.root, target.fsPath).split(path.sep).join("/");
+    const markdown = `![maintainability](${rel.startsWith("..") ? path.basename(target.fsPath) : rel})`;
+    const b = await vscode.window.showInformationMessage(`Saved a health badge (${report.summary.health}). Add it to your README with: ${markdown}`, "Copy Markdown");
+    if (b) await vscode.env.clipboard.writeText(markdown);
+  } catch (e) {
+    void vscode.window.showErrorMessage(`Couldn't save the badge: ${(e as Error).message}`);
+  } finally {
+    await fs.rm(tmp, { force: true });
   }
 }
 

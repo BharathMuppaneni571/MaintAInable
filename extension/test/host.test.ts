@@ -73,6 +73,17 @@ test("activates, analyzes the repo and fills every view", { skip: !ready && "bui
   const next = tree.getTreeItem(tree.getChildren()[0]);
   assert.equal(next.contextValue, "nextUp");
   assert.match(next.label, /^Next up: /);
+
+  // The commit check in Source Control reads the staged files from git.
+  const commit = s.treeProviders.get("maintainable.commitCheck");
+  await commit.refresh();
+  const headline = commit.getTreeItem(commit.getChildren()[0]).label;
+  assert.match(headline, /staged|Staged/, headline);
+
+  // The weekly recap is a local Markdown page.
+  const recap = await s.commands.get("maintainable.weeklyRecap")();
+  assert.match(recap, /^# MaintAInable weekly recap: /);
+  assert.equal(s.untitled.at(-1).language, "markdown");
   assert.equal(next.command.command, "maintainable.reveal");
 
   // CodeLens and hover on the file with the riskiest function, which is critical.

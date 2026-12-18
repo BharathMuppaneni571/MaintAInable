@@ -4,6 +4,7 @@ import * as vscode from "vscode";
 import { ReportIndex } from "./model.ts";
 import { type Delta, mergeDeltas, movement } from "./movement.ts";
 import type { Snapshot } from "./history.ts";
+import type { Marks } from "./recap.ts";
 import type { Report } from "./report.ts";
 
 export type RunState = { kind: "idle" } | { kind: "running"; message?: string } | { kind: "error"; message: string };
@@ -21,6 +22,8 @@ export class Store implements vscode.Disposable {
   healthChange = 0;
   /** Health over time for this project, oldest first. */
   history: Snapshot[] = [];
+  /** Each function's risk once a day, for the weekly recap. */
+  marks: Marks[] = [];
   /** Answers whether MaintAInable is paused for a file, or everywhere. Never paused until a Pause is attached. */
   private pausedFor: (file?: string) => boolean = () => false;
   private describePause: () => string | undefined = () => undefined;

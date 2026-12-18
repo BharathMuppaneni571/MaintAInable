@@ -95,6 +95,14 @@ These run across the project with the rest of the analysis and appear in the **O
 - **Explain This Function** says in plain words why a function scored the way it did. This runs on your computer.
 - **Focus mode** (**MaintAInable: Toggle Focus Mode**) dims everything except flagged functions and the lines that make them hard to follow.
 - **Copy Fix Prompt for AI** puts the same prompt on your clipboard to paste anywhere.
+- **Where to split it**: for a long or deeply nested function, the drawer names the block that holds most of its complexity, worked out from the syntax tree with no AI. **Show these lines** selects it, ready for VS Code's Extract Method. The fix prompt names it too.
+
+## Working with AI agents
+
+- **A note after a big edit.** When one save changes three or more functions at once, as an agent does, you get one line on how they fared: "That edit changed 6 functions: 1 Refactor, 2 Review." Turn it off with `maintainable.editSummary`.
+- **Commit check in Source Control.** A small view under Source Control shows the verdicts for the functions in your staged files, before you commit. Click one to open it.
+- **`@maintainable` in the chat.** Ask `@maintainable /health`, `/changes` or `/why discountFor`. These answer from the local report, with no model. Other questions go to the chat model you picked, as `maintainable.chat.useModel` explains. Needs VS Code 1.90 or later.
+- **MCP server for agents.** Run `maintainable mcp /path/to/project` from your agent's MCP settings, and the agent can check its own work with `check_changes`, `check_file` and `project_health`. It runs on your computer and sends nothing anywhere. The analyzer is inside the extension's `bin` folder, or install it with `cargo install`.
 
 ## Ignoring code on purpose
 
@@ -156,6 +164,8 @@ All commands are under **MaintAInable** in the Command Palette.
 | Copy Fix Prompt for AI | Copy the fix prompt to the clipboard. |
 | Cancel Analysis / Show Log | Stop a running analysis, or see what the analyzer did. |
 | Pause / Resume | Pause for the open file, for an hour, or until you resume. While paused nothing is analyzed, highlighted or listed. Click the status bar or the sidebar to resume. |
+| Weekly Recap | A Markdown page with the last seven days: health, functions that got easier or harder to maintain, and outcomes. Made from the history kept on your computer. |
+| Save Health Badge for README | Saves an SVG badge with your health score and gives you the Markdown to add it. No badge service is used. |
 
 ## Settings
 
@@ -174,6 +184,8 @@ All commands are under **MaintAInable** in the Command Palette.
 | `maintainable.gutter` | on | Gutter marks on risky functions. |
 | `maintainable.checks.security` and the other five | on | Turn one of the [other checks](#other-checks) on or off. |
 | `maintainable.highlightProblems` / `maintainable.crawler` | `full` / `ladybug` | Problem lines in the editor, and the creature that finds them the first time a file opens each session. With `workbench.reduceMotion` on, or set to auto with screen reader mode on, lines just appear. |
+| `maintainable.editSummary` | on | One line after an edit changes three or more functions at once. |
+| `maintainable.chat.useModel` | on | Let `@maintainable` pass free-form questions to your chat model. Slash commands never use a model. |
 | `maintainable.binaryPath` | empty | Use your own build of the analyzer. Empty uses the one inside the extension. |
 
 ## Pull requests on GitHub
@@ -197,6 +209,10 @@ jobs:
           fail-on: refactor   # or review, or none
 ```
 
+### Only new problems, budgets and code scanning
+
+In CI you can fail only on problems that weren't there before. Save a baseline once with `maintainable baseline . --out .maintainable-baseline.json`, commit it, and run `maintainable check . --base main --baseline .maintainable-baseline.json`. Caps per folder go in `.maintainable.toml` as `[[budget]]` entries, and `--sarif results.sarif` writes the findings for GitHub code scanning.
+
 ## Privacy
 
 MaintAInable works offline. The analyzer ships inside the extension and runs on your computer; it reads your files and your local git history, and makes no network connections. There is no account, no telemetry and no usage tracking.
@@ -207,6 +223,8 @@ Two things send code out, and only when you start them:
 
 - **Fix with AI** gives a prompt with the function's code to the AI chat you use in VS Code. That chat's own privacy terms apply.
 - **The GitHub Action** runs on GitHub, on a repository you already keep there, and posts a comment to your pull request.
+
+One more sends text out, only when you ask: a free-form question to `@maintainable` goes to the chat model you picked, with a short summary of the report and no code. Turn that off with `maintainable.chat.useModel`. The slash commands, the weekly recap, the badge, the commit check and the MCP server all stay on your computer.
 
 ## Requirements
 

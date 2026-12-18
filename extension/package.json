@@ -175,6 +175,18 @@
         "title": "Resume",
         "category": "MaintAInable",
         "icon": "$(debug-continue)"
+      },
+      {
+        "command": "maintainable.weeklyRecap",
+        "title": "Weekly Recap",
+        "category": "MaintAInable",
+        "icon": "$(calendar)"
+      },
+      {
+        "command": "maintainable.saveBadge",
+        "title": "Save Health Badge for README",
+        "category": "MaintAInable",
+        "icon": "$(verified)"
       }
     ],
     "menus": {
@@ -303,8 +315,38 @@
           "id": "maintainable.overview",
           "name": "Overview"
         }
+      ],
+      "scm": [
+        {
+          "id": "maintainable.commitCheck",
+          "name": "MaintAInable: Commit Check",
+          "when": "maintainable.hasReport"
+        }
       ]
     },
+    "chatParticipants": [
+      {
+        "id": "maintainable.chat",
+        "name": "maintainable",
+        "fullName": "MaintAInable",
+        "description": "Ask about your code's maintainability",
+        "isSticky": false,
+        "commands": [
+          {
+            "name": "health",
+            "description": "Project health and the riskiest functions, from the local report"
+          },
+          {
+            "name": "changes",
+            "description": "Verdicts for your new and changed code, from the local report"
+          },
+          {
+            "name": "why",
+            "description": "Why a function scores the way it does. Follow with its name."
+          }
+        ]
+      }
+    ],
     "viewsWelcome": [
       {
         "view": "maintainable.overview",
@@ -412,6 +454,16 @@
           "type": "boolean",
           "default": true,
           "description": "Re-analyze after you save a supported file."
+        },
+        "maintainable.editSummary": {
+          "type": "boolean",
+          "default": true,
+          "description": "After an edit that changes three or more functions at once, as AI agents do, show one line on how they fared."
+        },
+        "maintainable.chat.useModel": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Let `@maintainable` answer free-form questions. Those questions go, with a short summary of the local report and no code, to the chat model you picked in the Chat view, so they leave this computer if that model is online. `/health`, `/changes` and `/why` always answer from the local report, with no model."
         },
         "maintainable.compareTo": {
           "type": "string",
