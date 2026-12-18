@@ -13,7 +13,7 @@ import { relativePath } from "./model.ts";
 import type { Report } from "./report.ts";
 import { StatusItem } from "./status.ts";
 import { Store } from "./store.ts";
-import { FixActions, Problems, copyFixPrompt } from "./problems.ts";
+import { FixActions, Problems, copyFixPrompt, ignoreFunction } from "./problems.ts";
 import { OverviewTree, type RevealArgs } from "./tree.ts";
 import { Pause } from "./pause.ts";
 import { FocusMode, ProblemHighlights, ScoreChips } from "./overlays.ts";
@@ -34,7 +34,6 @@ const SELECTOR: vscode.DocumentSelector = [
 export function activate(context: vscode.ExtensionContext): void {
   const store = new Store();
   const pause = new Pause(context);
-  let wasPaused = pause.everywhere;
   const log = vscode.window.createOutputChannel("MaintAInable");
   const runner = new Runner(context, store, log);
   const problems = new Problems(store);
@@ -47,13 +46,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     store,
     pause,
-    store.attachPause(pause),
-    pause.onDidChange(() => {
-      // Coming back from a pause: catch up on what changed meanwhile.
-      const now = pause.everywhere;
-      if (wasPaused && !now) runner.analyzeSoon();
-      wasPaused = now;
-    }),
+    ...wirePause(store, pause, runner),
     log,
     runner,
     problems,
@@ -93,6 +86,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("maintainable.setCheck", (setting: unknown, on: unknown) => setCheck(setting, on)),
     vscode.commands.registerCommand("maintainable.choosePreset", () => choosePreset(store)),
     vscode.commands.registerCommand("maintainable.reveal", (args: RevealArgs) => reveal(store, args)),
+    vscode.commands.registerCommand("maintainable.ignoreFunction", (rel?: unknown, id?: unknown) => ignoreFunction(store, rel, id)),
     vscode.commands.registerCommand("maintainable.pause", () => pause.pick()),
     vscode.commands.registerCommand("maintainable.resume", async () => {
       await pause.resume();
@@ -117,6 +111,18 @@ export function activate(context: vscode.ExtensionContext): void {
 }
 
 export function deactivate(): void {}
+
+/** Views ask the store about pausing; coming back from a pause catches up on what changed meanwhile. */
+function wirePause(store: Store, pause: Pause, runner: Runner): vscode.Disposable[] {
+  let wasPaused = pause.everywhere;
+  return [
+    store.attachPause(pause),
+    pause.onDidChange(() => {
+      if (wasPaused && !pause.everywhere) runner.analyzeSoon();
+      wasPaused = pause.everywhere;
+    }),
+  ];
+}
 
 /** Scan the workspace and say what was found. Resolves with the counts, for tests and other extensions. */
 async function scan(runner: Runner, store: Store, problems: Problems): Promise<{ failed: boolean; files: number; warnings: number }> {
@@ -205,9 +211,7 @@ class Runner implements vscode.Disposable {
 
   async analyze({ visible }: { visible: boolean }): Promise<void> {
     if (this.store.isPaused()) {
-      if (visible) {
-        void vscode.window.showInformationMessage("MaintAInable is paused.", "Resume").then((b) => b && vscode.commands.executeCommand("maintainable.resume"));
-      }
+      if (visible) offerResume("MaintAInable is paused.");
       return;
     }
     if (this.source) {
@@ -219,6 +223,17 @@ class Runner implements vscode.Disposable {
       if (visible) void vscode.window.showInformationMessage("Open a folder to analyze it with MaintAInable.");
       return;
     }
+    await this.run(root, visible);
+    if (this.again) {
+      this.again = false;
+      await this.analyze({ visible: false });
+    }
+    // Wake callers only once nothing more is queued.
+    if (!this.source) for (const resolve of this.waiting.splice(0)) resolve();
+  }
+
+  /** One analysis of the project, with progress, ending in a report or an error in the store. */
+  private async run(root: string, visible: boolean): Promise<void> {
     const source = new vscode.CancellationTokenSource();
     this.source = source;
     this.store.setState({ kind: "running" });
@@ -256,12 +271,6 @@ class Runner implements vscode.Disposable {
       source.dispose();
       this.source = undefined;
     }
-    if (this.again) {
-      this.again = false;
-      await this.analyze({ visible: false });
-    }
-    // Wake callers only once nothing more is queued.
-    if (!this.source) for (const resolve of this.waiting.splice(0)) resolve();
   }
 
   /** Re-score the active file against the last report, without walking the project. */
@@ -271,10 +280,7 @@ class Runner implements vscode.Disposable {
       void vscode.window.showInformationMessage("Open a TypeScript, JavaScript, Python, Rust, Go, Java or C# file first.");
       return;
     }
-    if (this.store.isPaused(doc.uri.fsPath)) {
-      void vscode.window.showInformationMessage("MaintAInable is paused for this file.", "Resume").then((b) => b && vscode.commands.executeCommand("maintainable.resume"));
-      return;
-    }
+    if (this.store.isPaused(doc.uri.fsPath)) return offerResume("MaintAInable is paused for this file.");
     if (doc.isDirty && save) await doc.save();
     const report = this.store.report;
     if (!report || !this.store.root || relativePath(this.store.root, doc.uri.fsPath) === undefined) {
@@ -327,6 +333,11 @@ class Runner implements vscode.Disposable {
     if (this.timer) clearTimeout(this.timer);
     this.source?.cancel();
   }
+}
+
+/** Say that MaintAInable is paused, with a button to resume. */
+function offerResume(message: string): void {
+  void vscode.window.showInformationMessage(message, "Resume").then((b) => b && vscode.commands.executeCommand("maintainable.resume"));
 }
 
 async function reveal(store: Store, args: RevealArgs): Promise<void> {

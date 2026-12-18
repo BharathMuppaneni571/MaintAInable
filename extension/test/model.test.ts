@@ -82,3 +82,19 @@ test("says plainly when no analyzer came with the install", () => {
   assert.match(missingBinaryMessage("freebsd", "x64"), /doesn't include an analyzer for freebsd-x64 yet/);
   assert.equal(PLATFORMS.length, 6);
 });
+
+test("limits follow the preset, and the meter fills up to the refactor mark", async () => {
+  const { levelOf, limitsFor, meter } = await import("../src/limits.ts");
+  assert.deepEqual(limitsFor(undefined).cognitive, { review: 15, refactor: 25 });
+  assert.deepEqual(limitsFor("strict").sloc, { review: 30, refactor: 50 });
+  assert.equal(levelOf(14, limitsFor("balanced").cognitive), "ok");
+  assert.equal(levelOf(15, limitsFor("balanced").cognitive), "review");
+  assert.equal(levelOf(25, limitsFor("balanced").cognitive), "review");
+  assert.equal(levelOf(26, limitsFor("balanced").cognitive), "refactor");
+  assert.equal(levelOf(4, limitsFor("balanced").nesting), "review");
+  assert.equal(levelOf(5, limitsFor("balanced").nesting), "refactor");
+  assert.equal(meter(0, 25), "▱▱▱▱▱▱▱▱▱▱");
+  assert.equal(meter(25, 25), "▰▰▰▰▰▰▰▰▰▰");
+  assert.equal(meter(40, 25), "▰▰▰▰▰▰▰▰▰▰ ▲");
+  assert.equal(meter(5, 10), "▰▰▰▰▰▱▱▱▱▱");
+});

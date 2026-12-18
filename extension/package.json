@@ -149,6 +149,11 @@
         "category": "MaintAInable"
       },
       {
+        "command": "maintainable.ignoreFunction",
+        "title": "Ignore This Function",
+        "category": "MaintAInable"
+      },
+      {
         "command": "maintainable.pause",
         "title": "Pause",
         "category": "MaintAInable",
@@ -189,6 +194,10 @@
         },
         {
           "command": "maintainable.setCheck",
+          "when": "false"
+        },
+        {
+          "command": "maintainable.ignoreFunction",
           "when": "false"
         },
         {

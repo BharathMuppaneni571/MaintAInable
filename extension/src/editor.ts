@@ -7,7 +7,8 @@ import { verdictCodicon } from "./colors.ts";
 import { hotSpots, incrementText } from "./findings.ts";
 import { deltaText } from "./movement.ts";
 import { plural, relativePath, verdictLabel } from "./model.ts";
-import type { Band, ChangedFunction, FunctionReport, Issue } from "./report.ts";
+import { MEASURES, levelOf, limitsFor, meter } from "./limits.ts";
+import type { Band, ChangedFunction, FunctionReport, Issue, Preset } from "./report.ts";
 import type { Store } from "./store.ts";
 
 /** Fixed colors for gutter SVGs, which can't use theme colors. Chosen to read on light and dark themes. */
@@ -53,8 +54,10 @@ export class Lenses implements vscode.CodeLensProvider {
     const file = index.files.get(rel);
     const lenses: vscode.CodeLens[] = [];
     const changed = new Set<string>();
+    // Lenses only where there's something to do, so passing code stays quiet.
     for (const c of index.changesByPath.get(rel) ?? []) {
       changed.add(c.id);
+      if (c.verdict === "pass") continue;
       if (c.ignored) {
         lenses.push(
           new vscode.CodeLens(lineRange(doc, c.range.startLine), {
@@ -79,7 +82,9 @@ export class Lenses implements vscode.CodeLensProvider {
     }
     for (const fn of file?.functions ?? []) {
       const moved = this.store.deltas.get(fn.id);
-      if (changed.has(fn.id) || fn.ignored || fn.qualifiedName === "(top level)" || (fn.risk < 60 && !moved)) continue;
+      // Unchanged code gets a lens when it's critical, or when it just got riskier.
+      const worse = moved !== undefined && fn.risk > moved.riskBefore;
+      if (changed.has(fn.id) || fn.ignored || fn.qualifiedName === "(top level)" || (fn.band !== "critical" && !worse)) continue;
       const was = moved && moved.riskBefore !== fn.risk ? ` (was ${moved.riskBefore})` : "";
       lenses.push(
         new vscode.CodeLens(lineRange(doc, fn.range.startLine), {
@@ -110,44 +115,74 @@ export class Hovers implements vscode.HoverProvider {
     if (!fn) return undefined;
     const moved = this.store.deltas.get(fn.id);
     const issues = (index.issuesByPath.get(rel) ?? []).filter((i) => i.function === fn.id);
-    return new vscode.Hover(hoverMarkdown(rel, fn, index.changeFor(rel, fn.id), moved && deltaText(moved), issues), lineRange(doc, pos.line));
+    return new vscode.Hover(hoverMarkdown(rel, fn, index.changeFor(rel, fn.id), moved && deltaText(moved), issues, index.report.preset), lineRange(doc, pos.line));
   }
 }
 
-export function hoverMarkdown(rel: string, fn: FunctionReport, change: ChangedFunction | undefined, moved?: string, issues: Issue[] = []): vscode.MarkdownString {
+/**
+ * The hover card on a function's first line: the verdict and why first, then
+ * a bar for each measure against the limit, then what to do about it.
+ */
+export function hoverMarkdown(rel: string, fn: FunctionReport, change: ChangedFunction | undefined, moved?: string, issues: Issue[] = [], preset?: Preset): vscode.MarkdownString {
   const md = new vscode.MarkdownString(undefined, true);
-  md.isTrusted = { enabledCommands: ["maintainable.openDashboard", "maintainable.copyFixPrompt", "maintainable.fixWithAi", "maintainable.explainFunction"] };
-  if (fn.ignored) md.appendMarkdown(`$(eye-closed) **Ignored** by a comment: ${escapeMd(fn.ignored)}. It isn't counted in the verdicts.\n\n`);
-  if (change) {
-    md.appendMarkdown(`${verdictCodicon(change.verdict)} **${verdictLabel(change.verdict)}** · ${change.status === "new" ? "new code" : "changed code"}\n\n`);
-    for (const r of change.reasons) md.appendMarkdown(`- ${r}\n`);
-    if (change.reasons.length) md.appendMarkdown("\n");
-  }
+  md.isTrusted = { enabledCommands: ["maintainable.openDashboard", "maintainable.copyFixPrompt", "maintainable.fixWithAi", "maintainable.explainFunction", "maintainable.ignoreFunction"] };
+  md.appendMarkdown(verdictPart(fn, change));
   md.appendMarkdown(`**Risk ${fn.risk}** of 100${moved ? ` · since your last edit: ${moved}` : ""}\n\n`);
-  if (!change) for (const r of fn.reasons) md.appendMarkdown(`- ${r}\n`);
+  md.appendMarkdown(measuresPart(fn, preset));
+  md.appendMarkdown(wherePart(fn, issues));
+  md.appendMarkdown(`---\n\n${actionsPart(rel, fn, change)}`);
+  return md;
+}
+
+/** Ignored or not, the verdict, and why, in one line. */
+function verdictPart(fn: FunctionReport, change: ChangedFunction | undefined): string {
+  let out = fn.ignored ? `$(eye-closed) **Ignored** by a comment: ${escapeMd(fn.ignored)}. It isn't counted in the verdicts.\n\n` : "";
+  const reasons = (change ? change.reasons : fn.reasons).map(escapeMd).join(" · ");
+  if (change) out += `${verdictCodicon(change.verdict)} **${verdictLabel(change.verdict)}** · ${change.status === "new" ? "new code" : "changed code"}\n\n`;
+  if (reasons) out += `${reasons}\n\n`;
+  else if (change) out += "Within every limit for new code.\n\n";
+  return out;
+}
+
+/** One bar per measure, filled up to the refactor limit of the preset in use. */
+function measuresPart(fn: FunctionReport, preset: Preset | undefined): string {
+  const limits = limitsFor(preset);
   const m = fn.metrics;
-  md.appendMarkdown(`\n| Cognitive | Branches | Nesting | Lines | Params |\n|:-:|:-:|:-:|:-:|:-:|\n| ${m.cognitive} | ${m.cyclomatic} | ${m.nesting} | ${m.sloc} | ${m.params} |\n\n`);
-  if (fn.churn && fn.churn.commits > 0) {
-    md.appendMarkdown(`Changed in ${plural(fn.churn.commits, "commit")} recently${fn.churn.estimated ? " (estimated from the file)" : ""}.\n\n`);
-  }
+  const icons = { ok: "$(pass)", review: "$(warning)", refactor: "$(error)" } as const;
+  const rows = MEASURES.map(({ key, label }) => {
+    const limit = limits[key];
+    return `| ${icons[levelOf(m[key], limit)]} ${label} | \`${meter(m[key], limit.refactor)}\` | ${m[key]} | ${limit.refactor} |\n`;
+  });
+  const name = preset ? `${preset[0].toUpperCase()}${preset.slice(1)}` : "Balanced";
+  const churn = fn.churn && fn.churn.commits > 0 ? ` · changed in ${plural(fn.churn.commits, "commit")} recently${fn.churn.estimated ? " (estimated)" : ""}` : "";
+  return `| | | | Limit |\n|:--|:--|--:|--:|\n${rows.join("")}\n${name} limits · ${m.cyclomatic} branches${churn}\n\n`;
+}
+
+/** Where the complexity comes from, and what the other checks found. */
+function wherePart(fn: FunctionReport, issues: Issue[]): string {
+  let out = "";
   const spots = hotSpots(fn, 3);
-  if (spots.length && m.cognitive >= 5) {
-    md.appendMarkdown(`Most of it comes from:\n`);
-    for (const s of spots) md.appendMarkdown(`- line ${s.line + 1}: ${s.text}\n`);
-    md.appendMarkdown("\n");
-  }
+  if (spots.length && fn.metrics.cognitive >= 5) out += `Most of it comes from:\n${spots.map((s) => `- line ${s.line + 1}: ${s.text}\n`).join("")}\n`;
   if (issues.length) {
-    md.appendMarkdown(`Other checks found:\n`);
-    for (const i of issues.slice(0, 5)) md.appendMarkdown(`- $(${i.severity === "warning" ? "warning" : "info"}) ${checkInfo(i.kind).label}, line ${i.line + 1}: ${escapeMd(i.message)}\n`);
-    md.appendMarkdown("\n");
+    const lines = issues.slice(0, 5).map((i) => `- $(${i.severity === "warning" ? "warning" : "info"}) ${checkInfo(i.kind).label}, line ${i.line + 1}: ${escapeMd(i.message)}\n`);
+    out += `Other checks found:\n${lines.join("")}\n`;
   }
+  return out;
+}
+
+/** Fix with AI, Explain and Ignore, then the dashboard. */
+function actionsPart(rel: string, fn: FunctionReport, change: ChangedFunction | undefined): string {
   const open = encodeURIComponent(JSON.stringify([fn.id]));
   const target = encodeURIComponent(JSON.stringify([rel, fn.id]));
-  md.appendMarkdown(`[Open in dashboard](command:maintainable.openDashboard?${open}) · [Explain](command:maintainable.explainFunction?${target})`);
-  if (fn.band !== "cool" || (change && change.verdict !== "pass")) {
-    md.appendMarkdown(` · [Fix with AI](command:maintainable.fixWithAi?${target}) · [Copy fix prompt](command:maintainable.copyFixPrompt?${target})`);
-  }
-  return md;
+  const flagged = fn.band !== "cool" || (change !== undefined && change.verdict !== "pass");
+  const links = [
+    flagged && `[$(sparkle) Fix with AI](command:maintainable.fixWithAi?${target})`,
+    `[$(book) Explain](command:maintainable.explainFunction?${target})`,
+    flagged && !fn.ignored && `[$(eye-closed) Ignore](command:maintainable.ignoreFunction?${target} "Add a maintainable-ignore comment above the function")`,
+    `[$(graph) Dashboard](command:maintainable.openDashboard?${open})`,
+    flagged && `[$(copy) Copy fix prompt](command:maintainable.copyFixPrompt?${target})`,
+  ];
+  return links.filter(Boolean).join(" · ");
 }
 
 

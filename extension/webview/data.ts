@@ -1,15 +1,17 @@
 // Pure helpers for the dashboard. No DOM, so they run in Node tests.
 
+import { PRESET_LIMITS } from "../src/limits.ts";
 import type { Band, ChangedFunction, FileReport, FunctionReport, Report } from "../src/report.ts";
 
 export const CAPS = { cognitive: 30, cyclomatic: 20, nesting: 6, sloc: 100, params: 8 } as const;
-/** Where each metric starts to need review and refactoring, matching the analyzer's verdict rules. */
+const BALANCED = PRESET_LIMITS.balanced;
+/** Where each metric starts to need review and refactoring, matching the analyzer's balanced verdict rules. */
 export const LIMITS = {
-  cognitive: [15, 25],
+  cognitive: [BALANCED.cognitive.review, BALANCED.cognitive.refactor],
   cyclomatic: [10, 20],
-  nesting: [4, 4],
-  sloc: [50, 80],
-  params: [5, 6],
+  nesting: [BALANCED.nesting.review, BALANCED.nesting.refactor],
+  sloc: [BALANCED.sloc.review, BALANCED.sloc.refactor],
+  params: [BALANCED.params.review, BALANCED.params.refactor],
 } as const;
 
 export type MetricKey = keyof typeof CAPS;

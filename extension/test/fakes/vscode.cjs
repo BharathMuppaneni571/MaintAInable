@@ -60,6 +60,7 @@ const state = {
   chat: false,
   pick: undefined,
   log: [],
+  edits: [],
   /** Events a test can fire, like VS Code would. */
   events: {
     visibleEditors: new EventEmitter(),
@@ -158,7 +159,17 @@ const vscode = {
     asRelativePath(p) { return state.workspaceRoot ? path.relative(state.workspaceRoot, p) : p; },
     onDidSaveTextDocument: noopEvent,
     onDidChangeTextDocument: state.events.textDocument.event,
-    async openTextDocument(opts) { const doc = { uri: Uri.parse(`untitled:${state.untitled.length}`), ...opts }; state.untitled.push(doc); return doc; },
+    async openTextDocument(opts) {
+      if (opts instanceof Uri) {
+        const lines = fs.readFileSync(opts.fsPath, "utf8").split("\n");
+        const languageId = { ".rs": "rust", ".py": "python", ".ts": "typescript" }[path.extname(opts.fsPath)] ?? "plaintext";
+        return { uri: opts, languageId, lineCount: lines.length, isDirty: false, lineAt: (l) => ({ text: lines[l], range: new Range(l, 0, l, lines[l].length) }) };
+      }
+      const doc = { uri: Uri.parse(`untitled:${state.untitled.length}`), ...opts };
+      state.untitled.push(doc);
+      return doc;
+    },
+    async applyEdit(edit) { state.edits.push(edit); return true; },
     onDidChangeConfiguration: noopEvent,
     onDidChangeWorkspaceFolders: noopEvent,
     fs: { writeFile: async (u, b) => fs.writeFileSync(u.fsPath, b) },

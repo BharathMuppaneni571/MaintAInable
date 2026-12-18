@@ -14,7 +14,7 @@ Everything runs on your computer. Your code is never uploaded. See [Privacy](#pr
 
 - **A verdict on new code.** Every function you added or changed since your last commit (or since a branch like `main`) gets Pass, Review or Refactor, with before-and-after numbers. Code that copies a function you already have is called out.
 - **Underlines and the Problems panel.** Functions that are hard to follow are underlined and listed in the Problems panel. Expand one to see which lines add the most.
-- **A hover card** that says what is wrong in plain words, with **Fix with AI**, **Explain** and **Show in dashboard**.
+- **A hover card** that leads with the verdict and why, shows a bar for each measure against its limit, then offers **Fix with AI**, **Explain** and **Ignore**.
 - **In the editor:** the verdict and risk above each function, a risk score beside its name, colored gutter marks, and small hints on the lines that add complexity.
 - **A dashboard** with the project's health, how it moved over time, a heatmap of every file, a sortable list, and the 10 riskiest functions.
 - **Six extra checks** for problems AI-written code often has, like made-up package names and keys written into the code. See [Other checks](#other-checks).
@@ -145,7 +145,7 @@ All commands are under **MaintAInable** in the Command Palette.
 | `maintainable.historyDays` | `90` | Days of git history that count as recent changes. |
 | `maintainable.paused` | off | Pause everything until you turn it off again. The Pause command sets it for you. |
 | `maintainable.analyzeOnSave` | on | Analyze again after you save. |
-| `maintainable.showCodeLens` | on | The verdict and risk above functions. |
+| `maintainable.showCodeLens` | on | A line above functions that need a review or a refactor, and above critical or newly riskier code. |
 | `maintainable.scoreChips` | `all` | The risk score beside function names: `all`, `risky` or `off`. |
 | `maintainable.showInlineHints` | on | Hints on the lines that add complexity, inside the function under the cursor. |
 | `maintainable.gutter` | on | Gutter marks on risky functions. |

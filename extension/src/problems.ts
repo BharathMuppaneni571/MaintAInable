@@ -201,6 +201,20 @@ function ignoreAction(doc: vscode.TextDocument, line: number, title: string, dia
   return action;
 }
 
+/** Add a maintainable-ignore comment above a function, from the hover card. Resolves with the line, for tests. */
+export async function ignoreFunction(store: Store, rel: unknown, id: unknown): Promise<number | undefined> {
+  if (typeof rel !== "string" || typeof id !== "string" || !store.root) return undefined;
+  const fn = store.index?.functions.get(id)?.fn;
+  if (!fn) return undefined;
+  const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(store.root, ...rel.split("/"))));
+  const line = Math.min(fn.range.startLine, doc.lineCount - 1);
+  const text = doc.lineAt(line).text;
+  const edit = new vscode.WorkspaceEdit();
+  edit.insert(doc.uri, new vscode.Position(line, 0), ignoreComment(doc.languageId, text.slice(0, text.length - text.trimStart().length), "explain why"));
+  await vscode.workspace.applyEdit(edit);
+  return line;
+}
+
 export async function copyFixPrompt(store: Store, problems: Problems, rel: string, id: string): Promise<void> {
   const max = vscode.workspace.getConfiguration("maintainable").get("maxCognitive", 15);
   const f = problems.byId(rel, id) ?? (store.index && findingFor(store.index, rel, id, max));

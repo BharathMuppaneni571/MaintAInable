@@ -69,8 +69,10 @@ test("activates, analyzes the repo and fills every view", { skip: !ready && "bui
   assert.ok(sections.some((l: string) => l.startsWith("Project")), sections.join(", "));
   assert.ok(sections.some((l: string) => l.startsWith("Other checks")), sections.join(", "));
 
-  // CodeLens and hover on the analyzer's own riskiest file.
-  const file = join(repo, "crates", "maintainable-core", "src", "analyze.rs");
+  // CodeLens and hover on the file with the riskiest function, which is critical.
+  const hotspots = tree.getChildren().find((n: { id?: string }) => n.id === "hotspots");
+  const riskiest = tree.getTreeItem(tree.getChildren(hotspots)[0]);
+  const file = join(repo, ...riskiest.command.arguments[0].path.split("/"));
   const text = readFileSync(file, "utf8").split("\n");
   const doc = {
     uri: fake.Uri.file(file),
@@ -84,6 +86,16 @@ test("activates, analyzes the repo and fills every view", { skip: !ready && "bui
   const line = lenses[0].range.start.line;
   const hover = s.hovers[0].provideHover(doc, new fake.Position(line, 0));
   assert.match(hover.contents.value, /\*\*Risk \d+\*\* of 100/);
+  // The card: a bar per measure against its limit, then what to do about it.
+  assert.match(hover.contents.value, /\| \$\((pass|warning|error)\) Cognitive \| `[▰▱]{10}( ▲)?` \| \d+ \| 25 \|/);
+  assert.match(hover.contents.value, /Fix with AI\]\(command:maintainable\.fixWithAi/);
+  assert.match(hover.contents.value, /Ignore\]\(command:maintainable\.ignoreFunction/);
+  // Ignore adds the comment above the function, at its indent.
+  const [hoverRel, hoverId] = JSON.parse(decodeURIComponent(/command:maintainable\.ignoreFunction\?([^ )]+)/.exec(hover.contents.value)![1]));
+  assert.equal(await s.commands.get("maintainable.ignoreFunction")(hoverRel, hoverId), line);
+  const [ignoreEdit] = s.edits.at(-1).inserts;
+  assert.equal(ignoreEdit.position.line, line);
+  assert.match(ignoreEdit.text, /^\s*\/\/ maintainable-ignore: explain why\n$/);
 
   // Scan: every flagged function is in the Problems panel with what's wrong
   // and the lines that add to it. Mirrors test/smoke.js, which runs in VS Code.

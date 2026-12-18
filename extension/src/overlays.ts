@@ -136,6 +136,40 @@ function makeRiseTypes(light: boolean): RiseTypes {
   };
 }
 
+/** Mark every line found already, so it shows without a hunt. */
+function showAll(state: FileState): void {
+  for (const loud of LOUDNESS) for (const r of state.tints[loud]) if (!state.found.has(r.start.line)) state.found.set(r.start.line, -Infinity);
+}
+
+/**
+ * MaintAInable's own diagnostics on a document, one per line, loudest first:
+ * a tint for each line, and the message to write after the code.
+ */
+function problemLines(doc: vscode.TextDocument): { tints: Record<Loudness, vscode.Range[]>; texts: Texts } {
+  const tints: Record<Loudness, vscode.Range[]> = { refactor: [], review: [], note: [], spot: [] };
+  const texts: Texts = { refactor: [], review: [], note: [] };
+  const used = new Set<number>();
+  const max = doc.lineCount - 1;
+  const rank = (d: vscode.Diagnostic) => (d.severity === vscode.DiagnosticSeverity.Hint ? 9 : d.severity);
+  const ours = vscode.languages.getDiagnostics(doc.uri).filter((d) => d.source === SOURCE).sort((a, b) => rank(a) - rank(b));
+  for (const d of ours) {
+    const line = d.range.start.line;
+    if (line > max || used.has(line)) continue;
+    used.add(line);
+    const whole = new vscode.Range(line, 0, line, 0);
+    if (d.severity === vscode.DiagnosticSeverity.Hint) {
+      tints.spot.push(whole);
+      continue;
+    }
+    const code = typeof d.code === "object" ? String(d.code.value) : String(d.code ?? "");
+    const loud = loudnessOf(code, d.severity === vscode.DiagnosticSeverity.Warning);
+    const end = doc.lineAt(line).range.end;
+    tints[loud].push(whole);
+    texts[loud].push({ range: new vscode.Range(end, end), renderOptions: { after: { contentText: `■ ${inlineMessage(code, d.message)}` } } });
+  }
+  return { tints, texts };
+}
+
 /** What one open file shows: its problem lines, and when each was found. */
 interface FileState {
   sig: string;
@@ -258,34 +292,8 @@ export class ProblemHighlights implements vscode.Disposable {
   private refresh(ed: vscode.TextEditor): void {
     const mode = this.mode;
     const key = ed.document.uri.toString();
-    if (mode === "off" || ed.document.isDirty) {
-      // An edit during the hunt ends it; whatever it hadn't reached yet shows plainly later.
-      const state = this.files.get(key);
-      if (state && this.hunts.has(ed)) for (const loud of LOUDNESS) for (const r of state.tints[loud]) if (!state.found.has(r.start.line)) state.found.set(r.start.line, -Infinity);
-      return this.clear(ed);
-    }
-    const tints: Record<Loudness, vscode.Range[]> = { refactor: [], review: [], note: [], spot: [] };
-    const texts: Texts = { refactor: [], review: [], note: [] };
-    const used = new Set<number>();
-    const max = ed.document.lineCount - 1;
-    // Loudest first, so a line with two problems shows the worse one.
-    const rank = (d: vscode.Diagnostic) => (d.severity === vscode.DiagnosticSeverity.Hint ? 9 : d.severity);
-    const ours = vscode.languages.getDiagnostics(ed.document.uri).filter((d) => d.source === SOURCE).sort((a, b) => rank(a) - rank(b));
-    for (const d of ours) {
-      const line = d.range.start.line;
-      if (line > max || used.has(line)) continue;
-      used.add(line);
-      const whole = new vscode.Range(line, 0, line, 0);
-      if (d.severity === vscode.DiagnosticSeverity.Hint) {
-        tints.spot.push(whole);
-        continue;
-      }
-      const code = typeof d.code === "object" ? String(d.code.value) : String(d.code ?? "");
-      const loud = loudnessOf(code, d.severity === vscode.DiagnosticSeverity.Warning);
-      const end = ed.document.lineAt(line).range.end;
-      tints[loud].push(whole);
-      texts[loud].push({ range: new vscode.Range(end, end), renderOptions: { after: { contentText: `■ ${inlineMessage(code, d.message)}` } } });
-    }
+    if (mode === "off" || ed.document.isDirty) return this.hide(ed);
+    const { tints, texts } = problemLines(ed.document);
     const sig = JSON.stringify([mode, tints, texts]);
     if (this.files.get(key)?.sig === sig) return this.render(ed);
     this.stopHunt(ed);
@@ -294,11 +302,19 @@ export class ProblemHighlights implements vscode.Disposable {
     // The hunt plays the first time a file shows problems this session.
     // After a save or a new analysis the lines simply update in place.
     const huntNow = !this.hunted.has(key) && this.pickCreature() !== undefined && LOUDNESS.some((l) => tints[l].length);
-    if (!huntNow) for (const loud of LOUDNESS) for (const r of tints[loud]) state.found.set(r.start.line, -Infinity);
+    if (!huntNow) showAll(state);
     this.render(ed);
     if (!huntNow) return;
     this.hunted.add(key);
     this.hunt(ed, OPEN_MS);
+  }
+
+  /** Hide the lines while the text is being edited. An edit during the hunt ends it. */
+  private hide(ed: vscode.TextEditor): void {
+    const state = this.files.get(ed.document.uri.toString());
+    // Whatever the hunt hadn't reached yet shows plainly when the lines come back.
+    if (state && this.hunts.has(ed)) showAll(state);
+    this.clear(ed);
   }
 
   /** After scrolling settles, hunt the lines that came into view and haven't been checked. */
