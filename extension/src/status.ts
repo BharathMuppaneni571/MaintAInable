@@ -13,14 +13,23 @@ export class StatusItem implements vscode.Disposable {
     this.store = store;
     this.item.name = "MaintAInable";
     this.item.command = "maintainable.openDashboard";
-    this.sub = store.onDidChange(() => this.render());
+    this.sub = vscode.Disposable.from(
+      store.onDidChange(() => this.render()),
+      // A file paused on its own shows as paused only while it's in view.
+      vscode.window.onDidChangeActiveTextEditor(() => this.render()),
+    );
     this.render();
   }
 
   private render(): void {
     const { state, report } = this.store;
     this.item.backgroundColor = undefined;
-    if (state.kind === "running") {
+    const paused = this.pausedText();
+    if (paused) {
+      this.item.text = "$(debug-pause) MaintAInable paused";
+      this.item.tooltip = `${paused}\nClick to resume.`;
+      this.item.command = "maintainable.resume";
+    } else if (state.kind === "running") {
       this.item.text = "$(loading~spin) MaintAInable";
       this.item.tooltip = state.message ?? "Analyzing…";
       this.item.command = "maintainable.cancel";
@@ -45,6 +54,14 @@ export class StatusItem implements vscode.Disposable {
       this.item.command = "maintainable.analyze";
     }
     this.item.show();
+  }
+
+  /** Words for a pause that covers everything or the file in view, else undefined. */
+  private pausedText(): string | undefined {
+    if (this.store.isPaused()) return this.store.pauseDescription ?? "Paused.";
+    const doc = vscode.window.activeTextEditor?.document;
+    if (doc?.uri.scheme === "file" && this.store.isPaused(doc.uri.fsPath)) return "Paused for this file.";
+    return undefined;
   }
 
   dispose(): void {

@@ -21,15 +21,39 @@ export class Store implements vscode.Disposable {
   healthChange = 0;
   /** Health over time for this project, oldest first. */
   history: Snapshot[] = [];
+  /** Answers whether MaintAInable is paused for a file, or everywhere. Never paused until a Pause is attached. */
+  private pausedFor: (file?: string) => boolean = () => false;
+  private describePause: () => string | undefined = () => undefined;
+
+  /** Let views ask about pausing through the store, and redraw them when it changes. */
+  attachPause(pause: { isPaused(file?: string): boolean; readonly description: string | undefined; onDidChange: vscode.Event<void> }): vscode.Disposable {
+    this.pausedFor = (file) => pause.isPaused(file);
+    this.describePause = () => pause.description;
+    return pause.onDidChange(() => this.changed.fire());
+  }
+
+  /** What is paused, in words, or undefined. */
+  get pauseDescription(): string | undefined {
+    return this.describePause();
+  }
+
+  /** True when nothing should show for this file, or anywhere when no file is given. */
+  isPaused(file?: string): boolean {
+    return this.pausedFor(file);
+  }
 
   get report(): Report | undefined {
     return this.index?.report;
   }
 
-  setReport(root: string, report: Report): void {
+  /**
+   * Show a new report. A partial report re-scores one file against the old
+   * summary, so it says nothing new about health: the last change stands.
+   */
+  setReport(root: string, report: Report, { partial = false }: { partial?: boolean } = {}): void {
     const next = new ReportIndex(report);
     const prev = this.root === root ? this.index : undefined;
-    this.healthChange = prev ? report.summary.health - prev.report.summary.health : 0;
+    if (!partial) this.healthChange = prev ? report.summary.health - prev.report.summary.health : 0;
     this.deltas = prev ? mergeDeltas(this.deltas, movement(prev, next), next) : new Map();
     this.root = root;
     this.index = next;

@@ -16,7 +16,8 @@ type Node =
   | { kind: "hotspot"; id: string }
   | { kind: "fact"; label: string; description?: string; icon: string; tooltip?: string }
   | { kind: "skippedGroup" }
-  | { kind: "skipped"; path: string; reason: string };
+  | { kind: "skipped"; path: string; reason: string }
+  | { kind: "paused"; description: string };
 
 export interface RevealArgs {
   path: string;
@@ -50,6 +51,8 @@ export class OverviewTree implements vscode.TreeDataProvider<Node> {
 
   getChildren(node?: Node): Node[] {
     const index = this.store.index;
+    // While paused the sidebar says so, and one click brings everything back.
+    if (!node && this.store.isPaused()) return [{ kind: "paused", description: this.store.pauseDescription ?? "Paused." }];
     if (!index) return [];
     if (!node) return rootSections(index.report, this.issues(index));
     switch (node.kind) {
@@ -114,6 +117,12 @@ export class OverviewTree implements vscode.TreeDataProvider<Node> {
       }
       case "skipped":
         return plainItem(node.path, node.reason, "file");
+      case "paused": {
+        const item = plainItem("MaintAInable is paused", "click to resume", "debug-pause", `${node.description} No analysis, highlights or problems until you resume.`);
+        item.id = "paused";
+        item.command = { command: "maintainable.resume", title: "Resume" };
+        return item;
+      }
       case "checkGroup": {
         const parts = [node.warnings && plural(node.warnings, "warning"), node.notes && plural(node.notes, "note")].filter(Boolean);
         const item = plainItem(node.info.label, parts.join(" · "), node.info.icon, node.info.about);

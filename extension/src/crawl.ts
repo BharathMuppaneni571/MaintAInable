@@ -43,6 +43,18 @@ export function phaseAfter(elapsed: number | undefined): Phase {
   return "settled";
 }
 
+/**
+ * Whether to skip motion. VS Code's `workbench.reduceMotion` is "on", "off"
+ * or "auto" (follow the operating system). Extensions can't read the OS
+ * setting, so "auto" counts as reduced when the editor is set up for a
+ * screen reader, the closest signal that is available.
+ */
+export function motionReduced(reduceMotion: unknown, accessibilitySupport: unknown): boolean {
+  if (reduceMotion === "on") return true;
+  if (reduceMotion === "off") return false;
+  return accessibilitySupport === "on";
+}
+
 // A line is about twice as tall as a character is wide; this keeps headings and speeds even.
 const LINE_ASPECT = 2;
 

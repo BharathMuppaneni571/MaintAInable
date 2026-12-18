@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FRAME_MS, LIFT_FRAMES, POP_FRAMES, SNIFF_FRAMES, phaseAfter, planCrawl } from "../src/crawl.ts";
+import { FRAME_MS, LIFT_FRAMES, POP_FRAMES, SNIFF_FRAMES, motionReduced, phaseAfter, planCrawl } from "../src/crawl.ts";
 
 test("a found line pops, lifts back down, then settles; an unfound one stays hidden", () => {
   assert.equal(phaseAfter(undefined), "hidden");
@@ -29,4 +29,12 @@ test("poses stay on the grid the decorations use", () => {
     assert.equal(p.deg % 15, 0);
     assert.ok(p.deg >= 0 && p.deg < 360 && p.x >= 0);
   }
+});
+
+test("motion follows workbench.reduceMotion, with auto read from screen reader mode", () => {
+  assert.equal(motionReduced("on", "off"), true);
+  assert.equal(motionReduced("off", "on"), false);
+  assert.equal(motionReduced("auto", "on"), true);
+  assert.equal(motionReduced("auto", "auto"), false);
+  assert.equal(motionReduced(undefined, undefined), false);
 });

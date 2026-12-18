@@ -22,8 +22,9 @@ function gutterSvg(color: string): vscode.Uri {
   return vscode.Uri.parse(`data:image/svg+xml;utf8,${encodeURIComponent(svg)}`);
 }
 
+/** The file's path in the report, or undefined when it isn't in it or MaintAInable is paused for it. */
 function relPath(store: Store, doc: vscode.TextDocument): string | undefined {
-  if (!store.root || doc.uri.scheme !== "file") return undefined;
+  if (!store.root || doc.uri.scheme !== "file" || store.isPaused(doc.uri.fsPath)) return undefined;
   return relativePath(store.root, doc.uri.fsPath);
 }
 

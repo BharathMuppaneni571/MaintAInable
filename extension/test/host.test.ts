@@ -42,6 +42,8 @@ test("activates, analyzes the repo and fills every view", { skip: !ready && "bui
     extensionPath: extDir,
     extensionUri: fake.Uri.file(extDir),
     globalStorageUri: fake.Uri.file(storage),
+    globalState: new fake.Memento(),
+    workspaceState: new fake.Memento(),
   };
   const ext = require(bundle);
   ext.activate(context);
@@ -171,7 +173,42 @@ test("activates, analyzes the repo and fills every view", { skip: !ready && "bui
   await s.commands.get("maintainable.toggleFocus")();
   assert.equal(s.context["maintainable.focus"], false);
   fake.window.visibleTextEditors = [];
+
+  // Pause for one file: its problems go, every other file's stay.
+  type Pickable = { value: string };
+  const before = s.diagnostics.size;
+  s.pick = (items: Pickable[]) => items.find((i) => i.value === "file");
+  assert.equal(await s.commands.get("maintainable.pause")(), "file");
+  assert.equal(s.diagnostics.has(walk.p), false, "the paused file has no problems listed");
+  assert.equal(s.diagnostics.size, before - 1);
+  assert.match(status.text, /paused/, "the status bar says the file in view is paused");
+  assert.equal(s.context["maintainable.paused"], false, "the rest isn't paused");
   fake.window.activeTextEditor = undefined;
+
+  // Pause until resumed: nothing is listed, CodeLens and hovers go quiet, the sidebar says so.
+  s.pick = (items: Pickable[]) => items.find((i) => i.value === "resume");
+  assert.equal(await s.commands.get("maintainable.pause")(), "resume");
+  assert.equal(s.config.paused, true);
+  assert.equal(s.context["maintainable.paused"], true);
+  assert.equal(s.diagnostics.size, 0);
+  assert.equal(status.text, "$(debug-pause) MaintAInable paused");
+  assert.equal(status.command, "maintainable.resume");
+  assert.deepEqual(s.codeLens[0].provideCodeLenses(doc), []);
+  assert.equal(s.hovers[0].provideHover(doc, new fake.Position(line, 0)), undefined);
+  const pausedTree = tree.getChildren();
+  assert.equal(pausedTree.length, 1);
+  assert.equal(tree.getTreeItem(pausedTree[0]).command.command, "maintainable.resume");
+  // Asking for an analysis while paused offers to resume instead.
+  await s.commands.get("maintainable.analyze")();
+  assert.deepEqual(s.messages.at(-1), ["info", "MaintAInable is paused."]);
+
+  // Resume: the setting and the paused file are cleared, and the project is analyzed again.
+  await s.commands.get("maintainable.resume")();
+  assert.equal("paused" in s.config, false);
+  assert.equal(s.context["maintainable.paused"], false);
+  await until(() => s.diagnostics.has(walk.p));
+  assert.match(status.text, /^\$\(pulse\) Health \d+/);
+  s.pick = undefined;
 
   for (const d of context.subscriptions) d.dispose();
 });
@@ -186,6 +223,8 @@ test("adds and removes the pre-commit check", { skip: !ready && "build the exten
     extensionPath: extDir,
     extensionUri: fake.Uri.file(extDir),
     globalStorageUri: fake.Uri.file(mkdtempSync(join(tmpdir(), "maintainable-host-"))),
+    globalState: new fake.Memento(),
+    workspaceState: new fake.Memento(),
   };
   require(bundle).activate(context);
   s.pick = (items: { strict: boolean }[]) => items.find((i) => i.strict);
@@ -197,5 +236,84 @@ test("adds and removes the pre-commit check", { skip: !ready && "build the exten
   assert.match(removed, /Removed the pre-commit check/);
   assert.equal(existsSync(join(dir, ".git", "hooks", "pre-commit")), false);
   s.pick = undefined;
+  for (const d of context.subscriptions) d.dispose();
+});
+
+test("the bug hunt plays once per file, and edits or tab switches never replay it", { skip: !ready && "build the extension and the release analyzer first" }, async () => {
+  const s = fake.__state;
+  s.workspaceRoot = repo;
+  s.diagnostics.clear();
+  const context = {
+    subscriptions: [] as { dispose(): void }[],
+    extensionPath: extDir,
+    extensionUri: fake.Uri.file(extDir),
+    globalStorageUri: fake.Uri.file(mkdtempSync(join(tmpdir(), "maintainable-host-"))),
+    globalState: new fake.Memento(),
+    workspaceState: new fake.Memento(),
+  };
+  require(bundle).activate(context);
+  await until(() => [...s.diagnostics.values()].some((ds: { severity: number }[]) => ds.some((d) => d.severity === fake.DiagnosticSeverity.Warning)));
+  const [file] = [...s.diagnostics].find(([, ds]: [string, { severity: number }[]]) => ds.some((d) => d.severity === fake.DiagnosticSeverity.Warning))!;
+  const lines = readFileSync(file, "utf8").split("\n");
+  const doc = {
+    uri: fake.Uri.file(file),
+    lineCount: lines.length,
+    isDirty: false,
+    lineAt: (l: number) => ({ text: lines[l], range: new fake.Range(l, 0, l, lines[l].length) }),
+  };
+  type Deco = { opts: { isWholeLine?: boolean; backgroundColor?: { id?: string } } };
+  const editor = () => {
+    const ed = {
+      document: doc,
+      visibleRanges: [new fake.Range(0, 0, lines.length - 1, 0)],
+      selection: { active: new fake.Position(0, 0) },
+      options: { tabSize: 4 },
+      creature: 0,
+      tints: new Map<Deco, unknown[]>(),
+      setDecorations(t: Deco, list: { renderOptions?: { before?: unknown } }[]) {
+        if (list.some((o) => o.renderOptions?.before)) ed.creature++;
+        const id = t.opts.backgroundColor?.id;
+        if (t.opts.isWholeLine && typeof id === "string" && id.startsWith("maintainable.")) ed.tints.set(t, list);
+      },
+      shown: () => [...ed.tints.values()].reduce((n: number, l) => n + l.length, 0),
+    };
+    return ed;
+  };
+  const show = (ed: ReturnType<typeof editor>) => {
+    fake.window.visibleTextEditors = [ed];
+    s.events.visibleEditors.fire([ed]);
+  };
+
+  // First time the file is on screen: the creature hunts, then every line is settled.
+  const first = editor();
+  show(first);
+  assert.ok(first.creature > 0, "the hunt starts");
+  await until(() => first.shown() > 0 && first.creature > 0, 10_000);
+  const settled = first.shown();
+  await new Promise((r) => setTimeout(r, 4000));
+  assert.ok(first.shown() >= settled);
+
+  // Switching away and back: the lines are there at once, with no second hunt.
+  fake.window.visibleTextEditors = [];
+  s.events.visibleEditors.fire([]);
+  const again = editor();
+  show(again);
+  assert.equal(again.creature, 0, "no second hunt on a tab switch");
+  assert.equal(again.shown(), first.shown());
+
+  // Typing hides them; undoing back to the saved text shows them again, still with no hunt.
+  doc.isDirty = true;
+  s.events.textDocument.fire({ document: doc, contentChanges: [{}] });
+  assert.equal(again.shown(), 0);
+  doc.isDirty = false;
+  s.events.textDocument.fire({ document: doc, contentChanges: [{}] });
+  assert.equal(again.shown(), first.shown());
+
+  // A new analysis after a save updates the lines in place, again with no hunt.
+  await s.commands.get("maintainable.analyze")();
+  assert.equal(again.creature, 0, "no hunt after a save");
+  assert.ok(again.shown() > 0);
+
+  fake.window.visibleTextEditors = [];
   for (const d of context.subscriptions) d.dispose();
 });

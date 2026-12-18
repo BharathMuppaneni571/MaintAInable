@@ -147,6 +147,18 @@
         "command": "maintainable.setCheck",
         "title": "Turn a Check On or Off",
         "category": "MaintAInable"
+      },
+      {
+        "command": "maintainable.pause",
+        "title": "Pause",
+        "category": "MaintAInable",
+        "icon": "$(debug-pause)"
+      },
+      {
+        "command": "maintainable.resume",
+        "title": "Resume",
+        "category": "MaintAInable",
+        "icon": "$(debug-continue)"
       }
     ],
     "menus": {
@@ -178,6 +190,10 @@
         {
           "command": "maintainable.setCheck",
           "when": "false"
+        },
+        {
+          "command": "maintainable.pause",
+          "when": "!maintainable.paused"
         }
       ],
       "view/title": [
@@ -200,6 +216,16 @@
           "command": "maintainable.choosePreset",
           "when": "view == maintainable.overview",
           "group": "1_settings@1"
+        },
+        {
+          "command": "maintainable.pause",
+          "when": "view == maintainable.overview && !maintainable.paused",
+          "group": "1_settings@2"
+        },
+        {
+          "command": "maintainable.resume",
+          "when": "view == maintainable.overview && maintainable.paused",
+          "group": "navigation@0"
         }
       ],
       "editor/context": [
@@ -341,6 +367,11 @@
           "default": "",
           "scope": "machine",
           "markdownDescription": "Path to a `maintainable` analyzer binary. Leave empty to use the one that ships with the extension."
+        },
+        "maintainable.paused": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Pause MaintAInable until you resume it: no analysis, highlights or problems. Run **MaintAInable: Pause** to pause a single file or one hour instead, and **MaintAInable: Resume** to switch everything back on."
         },
         "maintainable.analyzeOnSave": {
           "type": "boolean",

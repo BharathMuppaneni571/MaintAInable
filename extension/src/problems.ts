@@ -73,8 +73,13 @@ export class Problems implements vscode.Disposable {
     if (!index || !root) return;
     const config = vscode.workspace.getConfiguration("maintainable");
     const mode = config.get<ProblemsMode>("problems", "all");
+    if (this.store.isPaused()) return;
     this.current = findings(index, config.get("maxCognitive", 15), mode);
     if (mode !== "off") this.issues = visibleIssues(index, enabledChecks((key) => config.get<boolean>(`checks.${key}`)));
+    // Files paused one by one stay out of the panel, the highlights and the counts.
+    const paused = (rel: string) => this.store.isPaused(path.join(root, ...rel.split("/")));
+    for (const rel of [...this.current.keys()]) if (paused(rel)) this.current.delete(rel);
+    for (const rel of [...this.issues.keys()]) if (paused(rel)) this.issues.delete(rel);
     const entries: [vscode.Uri, vscode.Diagnostic[]][] = [];
     for (const rel of new Set([...this.current.keys(), ...this.issues.keys()])) {
       const uri = vscode.Uri.file(path.join(root, ...rel.split("/")));

@@ -132,6 +132,7 @@ All commands are under **MaintAInable** in the Command Palette.
 | Add Pre-commit Check / Remove Pre-commit Check | Stop commits that add code needing a refactor. Skip once with `git commit --no-verify`. |
 | Copy Fix Prompt for AI | Copy the fix prompt to the clipboard. |
 | Cancel Analysis / Show Log | Stop a running analysis, or see what the analyzer did. |
+| Pause / Resume | Pause for the open file, for an hour, or until you resume. While paused nothing is analyzed, highlighted or listed. Click the status bar or the sidebar to resume. |
 
 ## Settings
 
@@ -142,12 +143,14 @@ All commands are under **MaintAInable** in the Command Palette.
 | `maintainable.problems` | `all` | What the Problems panel lists: `all`, `changes` (only new or changed code) or `off`. |
 | `maintainable.maxCognitive` | `15` | Underline functions above this cognitive complexity. |
 | `maintainable.historyDays` | `90` | Days of git history that count as recent changes. |
+| `maintainable.paused` | off | Pause everything until you turn it off again. The Pause command sets it for you. |
 | `maintainable.analyzeOnSave` | on | Analyze again after you save. |
 | `maintainable.showCodeLens` | on | The verdict and risk above functions. |
 | `maintainable.scoreChips` | `all` | The risk score beside function names: `all`, `risky` or `off`. |
 | `maintainable.showInlineHints` | on | Hints on the lines that add complexity, inside the function under the cursor. |
 | `maintainable.gutter` | on | Gutter marks on risky functions. |
 | `maintainable.checks.security` and the other five | on | Turn one of the [other checks](#other-checks) on or off. |
+| `maintainable.highlightProblems` / `maintainable.crawler` | `full` / `ladybug` | Problem lines in the editor, and the creature that finds them the first time a file opens each session. With `workbench.reduceMotion` on, or set to auto with screen reader mode on, lines just appear. |
 | `maintainable.binaryPath` | empty | Use your own build of the analyzer. Empty uses the one inside the extension. |
 
 ## Pull requests on GitHub

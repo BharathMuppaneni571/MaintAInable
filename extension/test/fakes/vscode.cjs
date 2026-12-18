@@ -23,6 +23,18 @@ class Uri {
   static joinPath(u, ...parts) { return new Uri(u.scheme, path.join(u.fsPath, ...parts)); }
   toString() { return `${this.scheme}://${this.fsPath}`; }
 }
+class Disposable {
+  constructor(fn) { this.fn = fn; }
+  static from(...ds) { return new Disposable(() => ds.forEach((d) => d.dispose())); }
+  dispose() { this.fn?.(); }
+}
+/** A Memento like ExtensionContext.globalState, kept in memory. */
+class Memento {
+  constructor() { this.values = new Map(); }
+  get(k, d) { return this.values.has(k) ? this.values.get(k) : d; }
+  async update(k, v) { if (v === undefined) this.values.delete(k); else this.values.set(k, v); }
+  keys() { return [...this.values.keys()]; }
+}
 class CancellationTokenSource {
   constructor() { const e = new EventEmitter(); this._e = e; this.token = { isCancellationRequested: false, onCancellationRequested: e.event }; }
   cancel() { this.token.isCancellationRequested = true; this._e.fire(); }
@@ -48,6 +60,12 @@ const state = {
   chat: false,
   pick: undefined,
   log: [],
+  /** Events a test can fire, like VS Code would. */
+  events: {
+    visibleEditors: new EventEmitter(),
+    textDocument: new EventEmitter(),
+    diagnostics: new EventEmitter(),
+  },
 };
 class Diagnostic { constructor(range, message, severity) { this.range = range; this.message = message; this.severity = severity; } }
 class CodeAction { constructor(title, kind) { this.title = title; this.kind = kind; } }
@@ -55,7 +73,7 @@ class WorkspaceEdit { inserts = []; insert(uri, position, text) { this.inserts.p
 
 const vscode = {
   __state: state,
-  EventEmitter, Position, Range, Uri, CancellationTokenSource, Diagnostic, CodeAction, WorkspaceEdit,
+  EventEmitter, Position, Range, Uri, CancellationTokenSource, Disposable, Memento, Diagnostic, CodeAction, WorkspaceEdit,
   DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
   DiagnosticRelatedInformation: class { constructor(location, message) { this.location = location; this.message = message; } },
   Location: class { constructor(uri, pos) { this.uri = uri; this.range = pos; } },
@@ -99,7 +117,7 @@ const vscode = {
     showWarningMessage(m) { state.messages.push(["warn", m]); return Promise.resolve(); },
     showErrorMessage(m) { state.messages.push(["error", m]); return Promise.resolve(); },
     withProgress(_opts, task) { const s = new CancellationTokenSource(); return task({ report() {} }, s.token); },
-    onDidChangeVisibleTextEditors: noopEvent,
+    onDidChangeVisibleTextEditors: state.events.visibleEditors.event,
     onDidChangeTextEditorSelection: noopEvent,
     onDidChangeTextEditorVisibleRanges: noopEvent,
     onDidChangeActiveTextEditor: noopEvent,
@@ -130,9 +148,16 @@ const vscode = {
     isTrusted: true,
     get workspaceFolders() { return state.workspaceRoot ? [{ uri: Uri.file(state.workspaceRoot), name: "root", index: 0 }] : undefined; },
     getWorkspaceFolder() { return this.workspaceFolders?.[0]; },
-    getConfiguration() { return { get: (k, d) => (k in state.config ? state.config[k] : d), update: async (k, v) => { state.config[k] = v; } }; },
+    getConfiguration() {
+      return {
+        get: (k, d) => (k in state.config ? state.config[k] : d),
+        inspect: (k) => ({ key: k, globalValue: state.config[k] }),
+        update: async (k, v) => { if (v === undefined) delete state.config[k]; else state.config[k] = v; },
+      };
+    },
+    asRelativePath(p) { return state.workspaceRoot ? path.relative(state.workspaceRoot, p) : p; },
     onDidSaveTextDocument: noopEvent,
-    onDidChangeTextDocument: noopEvent,
+    onDidChangeTextDocument: state.events.textDocument.event,
     async openTextDocument(opts) { const doc = { uri: Uri.parse(`untitled:${state.untitled.length}`), ...opts }; state.untitled.push(doc); return doc; },
     onDidChangeConfiguration: noopEvent,
     onDidChangeWorkspaceFolders: noopEvent,
@@ -142,12 +167,12 @@ const vscode = {
     registerCodeLensProvider(sel, p) { state.codeLens.push(p); return { dispose() {} }; },
     registerHoverProvider(sel, p) { state.hovers.push(p); return { dispose() {} }; },
     registerCodeActionsProvider(sel, p) { state.codeActions.push(p); return { dispose() {} }; },
-    onDidChangeDiagnostics() { return { dispose() {} }; },
+    onDidChangeDiagnostics: state.events.diagnostics.event,
     getDiagnostics(uri) { return state.diagnostics.get(uri.fsPath) ?? []; },
     createDiagnosticCollection() {
       return {
-        clear() { state.diagnostics.clear(); },
-        set(entries) { for (const [uri, ds] of entries) state.diagnostics.set(uri.fsPath, ds); },
+        clear() { state.diagnostics.clear(); state.events.diagnostics.fire({ uris: [] }); },
+        set(entries) { for (const [uri, ds] of entries) state.diagnostics.set(uri.fsPath, ds); state.events.diagnostics.fire({ uris: entries.map(([u]) => u) }); },
         dispose() {},
       };
     },

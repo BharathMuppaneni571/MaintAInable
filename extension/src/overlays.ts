@@ -7,7 +7,7 @@ import { keptLines } from "./focus.ts";
 import { relativePath } from "./model.ts";
 import { type Loudness, inlineMessage, loudnessOf } from "./findings.ts";
 import { type Problems, SOURCE } from "./problems.ts";
-import { FRAME_MS, LIFT_FRAMES, POP_FRAMES, type Pose, phaseAfter, planCrawl } from "./crawl.ts";
+import { FRAME_MS, LIFT_FRAMES, POP_FRAMES, type Pose, motionReduced, phaseAfter, planCrawl } from "./crawl.ts";
 import type { Band } from "./report.ts";
 import type { Store } from "./store.ts";
 
@@ -20,8 +20,9 @@ const CHIP_COLORS: Record<Band, vscode.ThemeColor | string> = {
   critical: "#E5484D",
 };
 
+/** The file's path in the report, or undefined when it isn't in it or MaintAInable is paused for it. */
 function relOf(store: Store, ed: vscode.TextEditor): string | undefined {
-  if (!store.root || ed.document.uri.scheme !== "file") return undefined;
+  if (!store.root || ed.document.uri.scheme !== "file" || store.isPaused(ed.document.uri.fsPath)) return undefined;
   return relativePath(store.root, ed.document.uri.fsPath);
 }
 
@@ -42,8 +43,9 @@ export class ScoreChips implements vscode.Disposable {
       store.onDidChange(() => this.refreshAll()),
       vscode.window.onDidChangeVisibleTextEditors(() => this.refreshAll()),
       vscode.workspace.onDidChangeTextDocument((e) => {
-        // Line numbers shift while typing; hide chips until the next analysis.
-        for (const ed of vscode.window.visibleTextEditors) if (ed.document === e.document) this.clear(ed);
+        // Line numbers shift while typing, so chips hide until the next
+        // analysis. Undoing back to the saved text brings them straight back.
+        for (const ed of vscode.window.visibleTextEditors) if (ed.document === e.document && e.contentChanges.length) this.refresh(ed);
       }),
       vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration("maintainable.scoreChips") && this.refreshAll()),
     );
@@ -91,8 +93,8 @@ export type Crawler = "ladybug" | "spider" | "blob" | "mix" | "off";
 const CREATURES = ["ladybug", "spider", "blob"] as const;
 
 // Colors for the pop and lift while a found line rises and settles. The
-// settled state uses the theme colors, so customizations still win. The lift
-// scales the line's colored bar, never the code, so text doesn't move.
+// settled state uses the theme colors, so customizations still win. Only
+// options VS Code supports are used: a stronger tint and a thin outline.
 const PALETTE: Record<Loudness, { rgb: string; dark: number; light: number }> = {
   refactor: { rgb: "229,72,77", dark: 0.28, light: 0.3 },
   review: { rgb: "217,162,27", dark: 0.22, light: 0.35 },
@@ -109,8 +111,6 @@ type Texts = Record<Exclude<Loudness, "spot">, vscode.DecorationOptions[]>;
 interface RiseTypes {
   pop: Types;
   lift: Types;
-  /** A glow on the code of a line while it pops up. */
-  glow: Types;
 }
 
 function makeRiseTypes(light: boolean): RiseTypes {
@@ -121,19 +121,18 @@ function makeRiseTypes(light: boolean): RiseTypes {
   };
   const per = (fn: (loud: Loudness) => vscode.DecorationRenderOptions): Types =>
     ({ refactor: make(fn("refactor")), review: make(fn("review")), note: make(fn("note")), spot: make(fn("spot")) });
-  // `textDecoration` carries the extra CSS: VS Code has no option for transforms or shadows.
   return {
     pop: per((loud) => ({
       isWholeLine: true,
       backgroundColor: bg(loud, 2.4),
-      textDecoration: `none; transform: scaleY(1.3); box-shadow: 0 3px 14px rgba(${PALETTE[loud].rgb},0.55); border-radius: 3px; z-index: 2`,
+      border: `1px solid rgba(${PALETTE[loud].rgb},0.6)`,
+      borderRadius: "3px",
     })),
     lift: per((loud) => ({
       isWholeLine: true,
       backgroundColor: bg(loud, 1.6),
-      textDecoration: `none; transform: scaleY(1.1); box-shadow: 0 1px 6px rgba(${PALETTE[loud].rgb},0.35); border-radius: 2px`,
+      borderRadius: "2px",
     })),
-    glow: per((loud) => ({ textDecoration: `none; text-shadow: 0 0 8px rgba(${PALETTE[loud].rgb},0.85)` })),
   };
 }
 
@@ -160,6 +159,8 @@ export class ProblemHighlights implements vscode.Disposable {
   private readonly subs: vscode.Disposable[] = [];
   private readonly rise = new Map<boolean, RiseTypes>();
   private readonly files = new Map<string, FileState>();
+  /** Files whose hunt already played this session. It plays once per file, never again on save, edit or tab switch. */
+  private readonly hunted = new Set<string>();
   private readonly hunts = new Map<vscode.TextEditor, ReturnType<typeof setInterval>>();
   private readonly scrollWaits = new Map<vscode.TextEditor, ReturnType<typeof setTimeout>>();
   private readonly media: vscode.Uri;
@@ -178,19 +179,23 @@ export class ProblemHighlights implements vscode.Disposable {
     this.subs.push(
       vscode.languages.onDidChangeDiagnostics(() => this.refreshAll()),
       vscode.window.onDidChangeVisibleTextEditors((eds) => {
-        // A file that left the screen is hunted again when it comes back.
-        const visible = new Set(eds.map((ed) => ed.document.uri.toString()));
-        for (const key of this.files.keys()) if (!visible.has(key)) this.files.delete(key);
+        // An editor that left the screen stops its hunt. Its file keeps what
+        // was found, so coming back to the tab shows the lines at once.
+        for (const ed of [...this.hunts.keys()]) if (!eds.includes(ed)) this.stopHunt(ed);
         this.refreshAll();
       }),
       vscode.window.onDidChangeTextEditorVisibleRanges((e) => this.scrolled(e.textEditor)),
       vscode.workspace.onDidChangeTextDocument((e) => {
-        // Line numbers shift while typing; hide until the next analysis, like the chips.
-        for (const ed of vscode.window.visibleTextEditors) if (ed.document === e.document) this.clear(ed);
+        // Line numbers shift while typing, so the lines hide until the next
+        // analysis. Undoing back to the saved text shows them again at once.
+        if (!e.contentChanges.length) return;
+        for (const ed of vscode.window.visibleTextEditors) if (ed.document === e.document) this.refresh(ed);
       }),
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration("maintainable.highlightProblems") || e.affectsConfiguration("maintainable.crawler")) {
+          // A new creature or mode is worth one more look.
           this.files.clear();
+          this.hunted.clear();
           this.refreshAll();
         }
       }),
@@ -209,7 +214,8 @@ export class ProblemHighlights implements vscode.Disposable {
   /** The creature to send, or undefined when lines should simply appear. */
   private pickCreature(): (typeof CREATURES)[number] | undefined {
     const choice = vscode.workspace.getConfiguration("maintainable").get<Crawler>("crawler", "ladybug");
-    if (choice === "off" || this.mode !== "full" || vscode.workspace.getConfiguration("workbench").get("reduceMotion") === "on") return undefined;
+    if (choice === "off" || this.mode !== "full") return undefined;
+    if (motionReduced(vscode.workspace.getConfiguration("workbench").get("reduceMotion"), vscode.workspace.getConfiguration("editor").get("accessibilitySupport"))) return undefined;
     return choice === "mix" ? CREATURES[Math.floor(Math.random() * CREATURES.length)] : choice;
   }
 
@@ -221,9 +227,9 @@ export class ProblemHighlights implements vscode.Disposable {
     return made;
   }
 
+  /** Hide the lines without forgetting them, so they come back as they were. */
   private clear(ed: vscode.TextEditor): void {
     this.stopHunt(ed);
-    this.files.delete(ed.document.uri.toString());
     for (const t of [...Object.values(this.tints), ...Object.values(this.texts)]) ed.setDecorations(t, []);
   }
 
@@ -233,7 +239,7 @@ export class ProblemHighlights implements vscode.Disposable {
     clearInterval(timer);
     this.hunts.delete(ed);
     ed.setDecorations(this.creature, []);
-    for (const types of this.rise.values()) for (const t of [...Object.values(types.pop), ...Object.values(types.lift), ...Object.values(types.glow)]) ed.setDecorations(t, []);
+    for (const types of this.rise.values()) for (const t of [...Object.values(types.pop), ...Object.values(types.lift)]) ed.setDecorations(t, []);
   }
 
   /** The visible lines, or around the cursor while a tab that just opened hasn't reported them. */
@@ -251,7 +257,13 @@ export class ProblemHighlights implements vscode.Disposable {
 
   private refresh(ed: vscode.TextEditor): void {
     const mode = this.mode;
-    if (mode === "off" || ed.document.isDirty) return this.clear(ed);
+    const key = ed.document.uri.toString();
+    if (mode === "off" || ed.document.isDirty) {
+      // An edit during the hunt ends it; whatever it hadn't reached yet shows plainly later.
+      const state = this.files.get(key);
+      if (state && this.hunts.has(ed)) for (const loud of LOUDNESS) for (const r of state.tints[loud]) if (!state.found.has(r.start.line)) state.found.set(r.start.line, -Infinity);
+      return this.clear(ed);
+    }
     const tints: Record<Loudness, vscode.Range[]> = { refactor: [], review: [], note: [], spot: [] };
     const texts: Texts = { refactor: [], review: [], note: [] };
     const used = new Set<number>();
@@ -274,15 +286,18 @@ export class ProblemHighlights implements vscode.Disposable {
       tints[loud].push(whole);
       texts[loud].push({ range: new vscode.Range(end, end), renderOptions: { after: { contentText: `■ ${inlineMessage(code, d.message)}` } } });
     }
-    const key = ed.document.uri.toString();
     const sig = JSON.stringify([mode, tints, texts]);
     if (this.files.get(key)?.sig === sig) return this.render(ed);
-    // New or changed problems: hunt for them again from scratch.
     this.stopHunt(ed);
     const state: FileState = { sig, tints, texts, found: new Map() };
     this.files.set(key, state);
-    if (!this.pickCreature()) for (const loud of LOUDNESS) for (const r of tints[loud]) state.found.set(r.start.line, -Infinity);
+    // The hunt plays the first time a file shows problems this session.
+    // After a save or a new analysis the lines simply update in place.
+    const huntNow = !this.hunted.has(key) && this.pickCreature() !== undefined && LOUDNESS.some((l) => tints[l].length);
+    if (!huntNow) for (const loud of LOUDNESS) for (const r of tints[loud]) state.found.set(r.start.line, -Infinity);
     this.render(ed);
+    if (!huntNow) return;
+    this.hunted.add(key);
     this.hunt(ed, OPEN_MS);
   }
 
@@ -381,7 +396,6 @@ export class ProblemHighlights implements vscode.Disposable {
       if (!this.hunts.has(ed)) continue;
       ed.setDecorations(rise.pop[loud], lines.filter((r) => phase(r) === "pop"));
       ed.setDecorations(rise.lift[loud], lines.filter((r) => phase(r) === "lift"));
-      ed.setDecorations(rise.glow[loud], lines.filter((r) => phase(r) === "pop").map((r) => ed.document.lineAt(r.start.line).range));
     }
     // The message appears as its line lifts back down; "message" mode shows it at once.
     for (const loud of ["refactor", "review", "note"] as const) {
@@ -392,7 +406,7 @@ export class ProblemHighlights implements vscode.Disposable {
   dispose(): void {
     for (const timer of this.hunts.values()) clearInterval(timer);
     for (const timer of this.scrollWaits.values()) clearTimeout(timer);
-    for (const types of this.rise.values()) for (const t of [...Object.values(types.pop), ...Object.values(types.lift), ...Object.values(types.glow)]) t.dispose();
+    for (const types of this.rise.values()) for (const t of [...Object.values(types.pop), ...Object.values(types.lift)]) t.dispose();
     for (const t of [...Object.values(this.tints), ...Object.values(this.texts), this.creature]) t.dispose();
     for (const s of this.subs) s.dispose();
   }

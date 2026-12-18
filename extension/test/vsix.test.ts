@@ -38,7 +38,7 @@ test("a packaged extension analyzes a project with only what it ships", { skip: 
   s.workspaceRoot = project;
   const storage = mkdtempSync(join(tmpdir(), "maintainable-storage-"));
   const ext = require(join(extDir, manifest.main));
-  ext.activate({ subscriptions: [], extensionPath: extDir, extensionUri: fake.Uri.file(extDir), globalStorageUri: fake.Uri.file(storage) });
+  ext.activate({ subscriptions: [], extensionPath: extDir, extensionUri: fake.Uri.file(extDir), globalStorageUri: fake.Uri.file(storage), globalState: new fake.Memento(), workspaceState: new fake.Memento() });
 
   const start = Date.now();
   while (s.context["maintainable.hasReport"] !== true && s.messages.length === 0) {

@@ -15,6 +15,7 @@ import { StatusItem } from "./status.ts";
 import { Store } from "./store.ts";
 import { FixActions, Problems, copyFixPrompt } from "./problems.ts";
 import { OverviewTree, type RevealArgs } from "./tree.ts";
+import { Pause } from "./pause.ts";
 import { FocusMode, ProblemHighlights, ScoreChips } from "./overlays.ts";
 
 const SUPPORTED = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|rs|go|java|cs)$/i;
@@ -32,6 +33,8 @@ const SELECTOR: vscode.DocumentSelector = [
 
 export function activate(context: vscode.ExtensionContext): void {
   const store = new Store();
+  const pause = new Pause(context);
+  let wasPaused = pause.everywhere;
   const log = vscode.window.createOutputChannel("MaintAInable");
   const runner = new Runner(context, store, log);
   const problems = new Problems(store);
@@ -43,6 +46,14 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     store,
+    pause,
+    store.attachPause(pause),
+    pause.onDidChange(() => {
+      // Coming back from a pause: catch up on what changed meanwhile.
+      const now = pause.everywhere;
+      if (wasPaused && !now) runner.analyzeSoon();
+      wasPaused = now;
+    }),
     log,
     runner,
     problems,
@@ -82,11 +93,17 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("maintainable.setCheck", (setting: unknown, on: unknown) => setCheck(setting, on)),
     vscode.commands.registerCommand("maintainable.choosePreset", () => choosePreset(store)),
     vscode.commands.registerCommand("maintainable.reveal", (args: RevealArgs) => reveal(store, args)),
+    vscode.commands.registerCommand("maintainable.pause", () => pause.pick()),
+    vscode.commands.registerCommand("maintainable.resume", async () => {
+      await pause.resume();
+      void vscode.window.showInformationMessage("MaintAInable resumed.");
+    }),
 
     vscode.workspace.onDidSaveTextDocument((doc) => {
       if (!vscode.workspace.getConfiguration("maintainable").get("analyzeOnSave", true)) return;
       if (doc.uri.scheme !== "file" || !SUPPORTED.test(doc.uri.fsPath)) return;
       if (!store.root || relativePath(store.root, doc.uri.fsPath) === undefined) return;
+      if (store.isPaused(doc.uri.fsPath)) return;
       runner.analyzeSoon();
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
@@ -187,6 +204,12 @@ class Runner implements vscode.Disposable {
   }
 
   async analyze({ visible }: { visible: boolean }): Promise<void> {
+    if (this.store.isPaused()) {
+      if (visible) {
+        void vscode.window.showInformationMessage("MaintAInable is paused.", "Resume").then((b) => b && vscode.commands.executeCommand("maintainable.resume"));
+      }
+      return;
+    }
     if (this.source) {
       this.again = true;
       return new Promise((resolve) => this.waiting.push(resolve));
@@ -248,6 +271,10 @@ class Runner implements vscode.Disposable {
       void vscode.window.showInformationMessage("Open a TypeScript, JavaScript, Python, Rust, Go, Java or C# file first.");
       return;
     }
+    if (this.store.isPaused(doc.uri.fsPath)) {
+      void vscode.window.showInformationMessage("MaintAInable is paused for this file.", "Resume").then((b) => b && vscode.commands.executeCommand("maintainable.resume"));
+      return;
+    }
     if (doc.isDirty && save) await doc.save();
     const report = this.store.report;
     if (!report || !this.store.root || relativePath(this.store.root, doc.uri.fsPath) === undefined) {
@@ -257,7 +284,7 @@ class Runner implements vscode.Disposable {
     try {
       const file = await analyzeFile(this.context, doc.uri.fsPath, this.lastPath());
       const files = report.files.filter((f) => f.path !== file.path).concat(file);
-      this.store.setReport(this.store.root, { ...report, files });
+      this.store.setReport(this.store.root, { ...report, files }, { partial: true });
     } catch (e) {
       void vscode.window.showErrorMessage((e as Error).message);
     }
