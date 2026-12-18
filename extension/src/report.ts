@@ -99,6 +99,16 @@ export interface Changes {
   functions: ChangedFunction[];
 }
 
+/** One function's measures at one commit, from `maintainable history`. */
+export interface HistoryPoint {
+  commit: string;
+  at: string;
+  subject: string;
+  cognitive: number;
+  nesting: number;
+  sloc: number;
+}
+
 export interface Report {
   schema: number;
   maintainableVersion: string;

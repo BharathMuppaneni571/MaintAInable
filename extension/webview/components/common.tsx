@@ -58,3 +58,19 @@ export function Button({ children, onClick, kind = "secondary", title }: { child
     </button>
   );
 }
+
+/**
+ * Arrow keys for a tablist, as the ARIA pattern has it: Left and Right move to
+ * the next tab and select it, Home and End jump to the ends.
+ */
+export function onTablistKey(e: KeyboardEvent) {
+  const tabs = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("[role=tab]")];
+  const at = tabs.indexOf(document.activeElement as HTMLButtonElement);
+  const i = at >= 0 ? at : tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
+  const n = tabs.length;
+  const to = e.key === "ArrowRight" ? (i + 1) % n : e.key === "ArrowLeft" ? (i - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+  if (to < 0 || n === 0) return;
+  e.preventDefault();
+  tabs[to].focus();
+  tabs[to].click();
+}

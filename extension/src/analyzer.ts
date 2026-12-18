@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { analyzeArgs, missingBinaryMessage, parseProgress } from "./model.ts";
-import { SUPPORTED_SCHEMA, type FileReport, type Report } from "./report.ts";
+import { SUPPORTED_SCHEMA, type FileReport, type HistoryPoint, type Report } from "./report.ts";
 
 export class AnalyzerError extends Error {}
 
@@ -126,4 +126,10 @@ export async function analyzeFile(context: vscode.ExtensionContext, file: string
   if (reportPath) args.push("--report", reportPath);
   const stdout = await run({ binary: findBinary(context), args, cwd: path.dirname(file) });
   return JSON.parse(stdout) as FileReport;
+}
+
+/** How one function's measures moved across the commits that changed its file, oldest first. */
+export async function functionHistory(context: vscode.ExtensionContext, root: string, id: string): Promise<HistoryPoint[]> {
+  const out = await runAnalyzer(context, ["history", "--id", id, "--points", "12", root], root);
+  return (JSON.parse(out) as { points: HistoryPoint[] }).points;
 }

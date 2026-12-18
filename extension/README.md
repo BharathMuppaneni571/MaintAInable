@@ -37,11 +37,14 @@ Open it with **MaintAInable: Open Dashboard**, or from the menu that opens when 
 
 ![The dashboard: a health ring of 72, a health-over-time line, a heatmap of files colored by risk, and the details of the riskiest file](media/dashboard.png)
 
+- **The first line** says what to look at in one sentence, such as "2 changed functions need a look. Health 72, up 3." Your changes come right under it.
 - **Health** is a score from 0 to 100 for the whole project. The line beside it shows how it moved; each analysis adds a point, kept on your computer for up to a year.
-- **Heatmap:** each tile is a file, sized by length and colored by risk, from blue (fine) to red (fix first). Click a tile for its functions.
+- **Heatmap:** each tile is a file, sized by length and colored by risk, from blue (fine) to red (fix first). Files you changed are outlined, and a legend under the map says what the sizes, colors and outlines mean. Click a folder to zoom in, or a tile for its functions.
 - **List:** every function, sortable by risk, complexity, length or recent changes.
 - **Worst 10:** the ten functions to fix first, with the reason for each.
-- **Details:** click any function for its numbers, the lines that add the most, and the files that are **usually changed with** it. If you changed one of those files but not its usual partner, the Changes panel says so.
+- **Details:** click any function for its numbers, **how its complexity moved across the commits that changed it** (read from your local git history), the lines that add the most, and the files that are **usually changed with** it. A changed function also shows **why it got its verdict**: each measure before and now, next to the limits. If you changed one of those files but not its usual partner, the Changes panel says so.
+
+Before your first analysis, the dashboard offers **See a sample**, a made-up project that shows every part, and **Take the tour**. Use the arrow keys to move between tabs. Animations follow your reduced motion setting.
 
 ![The Changes panel with a verdict for each changed function, and the Other checks panel listing a key in the code, an import that isn't installed and untested functions](media/changes.png)
 

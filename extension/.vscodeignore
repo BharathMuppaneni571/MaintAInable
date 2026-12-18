@@ -4,6 +4,7 @@
 !dist/webview.css
 !media/*.png
 !media/*.svg
+!media/sample-report.json
 !media/walkthrough/**
 !media/crawlers/**
 !bin/**

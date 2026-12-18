@@ -54,6 +54,9 @@ cargo run --release -- file /path/to/your/project/src/app.ts
 
 # CI gate: exits with code 3 when new code needs a refactor
 cargo run --release -- check /path/to/your/project --base main
+
+# One function's complexity across the commits that changed it, as JSON
+cargo run --release -- history /path/to/your/project --id 'src/app.ts#App.render#0'
 ```
 
 To have a `maintainable` command on your PATH instead:

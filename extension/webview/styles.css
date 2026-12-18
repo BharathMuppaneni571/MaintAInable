@@ -86,7 +86,6 @@ p {
 }
 .muted {
   color: var(--muted);
-  opacity: 0.6;
 }
 .block {
   display: block;
@@ -149,6 +148,13 @@ p {
   color: var(--c-critical);
 }
 
+/* The answer, first: one plain sentence. */
+.headline {
+  font-size: 15px;
+  font-weight: 550;
+  margin: -4px 0 14px;
+}
+
 .facts {
   display: flex;
   flex-wrap: wrap;
@@ -202,8 +208,6 @@ p {
 }
 .ring-value {
   stroke: currentColor;
-  stroke-dashoffset: var(--ring-offset);
-  animation: ring-in 700ms var(--ease-out) both;
 }
 .ring-good {
   color: var(--c-pass);
@@ -214,10 +218,25 @@ p {
 .ring-poor {
   color: var(--c-critical);
 }
-@keyframes ring-in {
-  from {
-    stroke-dashoffset: var(--ring-c);
-  }
+/* The change since the last analysis, pinned under the ring. */
+.ring-chip {
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  transform: translateX(-50%);
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid currentColor;
+}
+.chip-up {
+  color: var(--c-pass);
+}
+.chip-down {
+  color: var(--c-critical);
 }
 .ring-label {
   position: absolute;
@@ -549,12 +568,6 @@ p {
 }
 .delta-diff.down {
   color: var(--c-pass);
-}
-.all-pass {
-  padding: 12px 14px;
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--c-pass) 10%, transparent);
-  color: var(--fg);
 }
 .pass-group {
   margin-top: 12px;
@@ -1302,8 +1315,9 @@ p {
 /* Motion: keep fades, drop movement. */
 
 @media (prefers-reduced-motion: reduce) {
-  .ring-value {
-    animation: none;
+  .clean-mark path,
+  .map-layer {
+    animation: none !important;
   }
   .drawer,
   .drawer.open {
@@ -1541,4 +1555,140 @@ p {
 }
 .worst-empty {
   padding: 12px 0;
+}
+
+/* A clean pass: a quiet check mark that draws itself once. */
+.clean-pass {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--c-pass) 10%, transparent);
+  color: var(--fg);
+  font-weight: 550;
+}
+.clean-mark {
+  flex: none;
+  color: var(--c-pass);
+}
+.clean-mark path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 0;
+}
+.clean-mark.draw path {
+  animation: clean-draw 420ms var(--ease-out) 120ms both;
+}
+@keyframes clean-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+}
+
+/* First run */
+.state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+
+/* Treemap: changed files are outlined, and a legend says what box size, color and outline mean. */
+.map-layer {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+}
+.tile.changed {
+  box-shadow: inset 0 0 0 2px var(--fg);
+}
+.map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.map-legend .key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.swatch {
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
+}
+.swatch-changed {
+  box-shadow: inset 0 0 0 2px var(--fg);
+}
+.swatch-scale {
+  width: 56px;
+  background: linear-gradient(90deg, var(--c-cool), var(--c-warm), var(--c-hot), var(--c-critical));
+}
+
+/* Function details: the numbers behind a verdict, and complexity across commits. */
+.verdict-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.verdict-table th,
+.verdict-table td {
+  padding: 5px 8px 5px 0;
+  text-align: right;
+  border-bottom: 1px solid var(--border);
+}
+.verdict-table th:first-child,
+.verdict-table td:first-child {
+  text-align: left;
+}
+.verdict-table th {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.vt-review .vt-now {
+  color: var(--c-warm);
+  font-weight: 650;
+}
+.vt-refactor .vt-now {
+  color: var(--c-critical);
+  font-weight: 650;
+}
+.history-chart {
+  display: block;
+  overflow: visible;
+}
+.history-line {
+  stroke: var(--fg);
+  stroke-width: 1.6;
+  fill: none;
+}
+.history-limit {
+  stroke: var(--c-critical);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.history-dot {
+  fill: var(--bg);
+  stroke: var(--fg);
+  stroke-width: 1.4;
+}
+.history-dot.now {
+  fill: var(--fg);
+}
+.history-text {
+  margin-top: 6px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

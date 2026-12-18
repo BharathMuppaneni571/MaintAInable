@@ -163,22 +163,30 @@ pub fn map_lines(head: &str, work: &str) -> Vec<Option<usize>> {
     out
 }
 
+/// The repository containing `root`, and `root`'s path inside its worktree
+/// (`/`-separated with a trailing `/`, or empty at the top). `Ok(None)` when
+/// `root` isn't inside a git worktree.
+pub(crate) fn open_repo(root: &Path) -> anyhow::Result<Option<(gix::Repository, String)>> {
+    let repo = match gix::discover(root) {
+        Ok(r) => r,
+        Err(_) => return Ok(None),
+    };
+    let Some(workdir) = repo.workdir() else { return Ok(None) };
+    let workdir = workdir.canonicalize()?;
+    let root = root.canonicalize()?;
+    let prefix = match root.strip_prefix(&workdir) {
+        Ok(rel) if rel.as_os_str().is_empty() => String::new(),
+        Ok(rel) => format!("{}/", crate::walk::rel_path(Path::new(""), rel)),
+        Err(_) => return Ok(None),
+    };
+    Ok(Some((repo, prefix)))
+}
+
 impl GitHistory {
     /// Read history for the repository containing `root`. `Ok(None)` when
     /// `root` isn't inside a git repository.
     pub fn open(root: &Path, window_days: u32, max_commits: usize) -> anyhow::Result<Option<GitHistory>> {
-        let repo = match gix::discover(root) {
-            Ok(r) => r,
-            Err(_) => return Ok(None),
-        };
-        let Some(workdir) = repo.workdir() else { return Ok(None) };
-        let workdir = workdir.canonicalize()?;
-        let root = root.canonicalize()?;
-        let prefix = match root.strip_prefix(&workdir) {
-            Ok(rel) if rel.as_os_str().is_empty() => String::new(),
-            Ok(rel) => format!("{}/", crate::walk::rel_path(Path::new(""), rel)),
-            Err(_) => return Ok(None),
-        };
+        let Some((repo, prefix)) = open_repo(root)? else { return Ok(None) };
         let shallow = repo.is_shallow().unwrap_or(false);
         let mut hist = GitHistory {
             repo: repo.clone().into_sync(),

@@ -135,6 +135,17 @@ enum Command {
         #[command(flatten)]
         common: Common,
     },
+    /// How one function's measures moved across the commits that changed its file, as JSON.
+    History {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The function's id from a report: `path#qualifiedName#n`.
+        #[arg(long)]
+        id: String,
+        /// Most commits to list.
+        #[arg(long, default_value_t = 12)]
+        points: usize,
+    },
     /// Install or remove a git pre-commit check that stops commits adding code that needs a refactor.
     Hook {
         #[command(subcommand)]
@@ -251,6 +262,14 @@ fn run_analysis(path: &Path, common: &Common, changes: Option<Option<String>>) -
         anyhow::bail!("cancelled");
     }
     result
+}
+
+/// Splits a report id, `path#qualifiedName#n`, into its parts.
+fn parse_id(id: &str) -> anyhow::Result<(&str, &str, usize)> {
+    let bad = || anyhow::anyhow!("{id:?} isn't a function id like src/a.ts#name#0");
+    let (rest, n) = id.rsplit_once('#').ok_or_else(bad)?;
+    let (rel, qualified) = rest.split_once('#').ok_or_else(bad)?;
+    Ok((rel, qualified, n.parse().map_err(|_| bad())?))
 }
 
 fn write_json<T: serde::Serialize>(target: &Path, value: &T) -> anyhow::Result<()> {
@@ -483,6 +502,12 @@ fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        Command::History { path, id, points } => {
+            let (rel, qualified, n) = parse_id(&id)?;
+            let list = maintainable_core::history::function_history(&path, rel, qualified, n, points)?;
+            write_json(Path::new("-"), &serde_json::json!({ "id": id, "points": list }))?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Hook { action } => {
             match action {
                 HookAction::Install { path, strict } => {
@@ -541,5 +566,18 @@ fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
                 Ok(ExitCode::from(3))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_id;
+
+    #[test]
+    fn splits_report_ids() {
+        assert_eq!(parse_id("src/a.ts#Walker.walk#2").unwrap(), ("src/a.ts", "Walker.walk", 2));
+        assert_eq!(parse_id("a.py#(top level)#0").unwrap(), ("a.py", "(top level)", 0));
+        assert!(parse_id("a.ts#f").is_err());
+        assert!(parse_id("a.ts#f#x").is_err());
     }
 }

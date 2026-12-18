@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import type { Issue, IssueKind } from "../../src/report.ts";
 import { CHECKS } from "../../src/checks.ts";
-import { Location } from "./common.tsx";
+import { Location, onTablistKey } from "./common.tsx";
 import { vscode } from "../vscode.ts";
 
 const SHOWN = 8;
@@ -28,12 +28,12 @@ export function Checks({ issues }: { issues: Issue[] }) {
         </div>
       </div>
       {counts.length > 0 && (
-        <div class="check-filters" role="tablist" aria-label="Filter by check">
-          <button role="tab" class="check-chip" aria-selected={kind === "all"} onClick={() => { setKind("all"); setExpanded(false); }}>
+        <div class="check-filters" role="tablist" aria-label="Filter by check" onKeyDown={onTablistKey}>
+          <button role="tab" class="check-chip" aria-selected={kind === "all"} tabIndex={kind === "all" ? 0 : -1} onClick={() => { setKind("all"); setExpanded(false); }}>
             All <span class="check-n">{issues.length}</span>
           </button>
           {counts.map((c) => (
-            <button key={c.kind} role="tab" class={`check-chip ${c.warn ? "has-warn" : ""}`} aria-selected={kind === c.kind} title={c.about} onClick={() => { setKind(kind === c.kind ? "all" : c.kind); setExpanded(false); }}>
+            <button key={c.kind} role="tab" class={`check-chip ${c.warn ? "has-warn" : ""}`} aria-selected={kind === c.kind} tabIndex={kind === c.kind ? 0 : -1} title={c.about} onClick={() => { setKind(kind === c.kind ? "all" : c.kind); setExpanded(false); }}>
               {c.label} <span class="check-n">{c.n}</span>
             </button>
           ))}

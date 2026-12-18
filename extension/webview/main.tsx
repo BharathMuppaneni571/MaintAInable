@@ -11,7 +11,8 @@ import { FunctionTable } from "./components/FunctionTable.tsx";
 import { Treemap } from "./components/Treemap.tsx";
 import { Worst } from "./components/Worst.tsx";
 import { Empty, Loading, ErrorState } from "./components/States.tsx";
-import { vscode } from "./vscode.ts";
+import { onTablistKey } from "./components/common.tsx";
+import { saveState, vscode } from "./vscode.ts";
 import "./styles.css";
 import type { Snapshot } from "../src/history.ts";
 
@@ -39,6 +40,7 @@ function useHost(onFocus: (s: Selection) => void) {
   const [history, setHistory] = useState<Snapshot[]>([]);
   const [status, setStatus] = useState<RunStatus>({ kind: "idle" });
   const [received, setReceived] = useState(false);
+  const [sample, setSample] = useState(false);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent<ToWebview>) => {
@@ -46,6 +48,7 @@ function useHost(onFocus: (s: Selection) => void) {
       if (m.type === "report") {
         setReport(m.report);
         setHistory(m.history ?? []);
+        setSample(m.sample === true);
         setReceived(true);
       }
       if (m.type === "report" || m.type === "status") setStatus(m.status);
@@ -56,7 +59,7 @@ function useHost(onFocus: (s: Selection) => void) {
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
-  return { report, history, status, received };
+  return { report, history, status, received, sample };
 }
 
 function App() {
@@ -65,9 +68,9 @@ function App() {
   const [zoom, setZoom] = useState(saved?.zoom ?? "");
   const [selection, setSelection] = useState<Selection | undefined>();
   const [bands, setBands] = useState<Set<Band>>(new Set(ALL_BANDS));
-  const { report, history, status, received } = useHost(setSelection);
+  const { report, history, status, received, sample } = useHost(setSelection);
 
-  useEffect(() => vscode.setState<Saved>({ tab, zoom }), [tab, zoom]);
+  useEffect(() => saveState({ tab, zoom }), [tab, zoom]);
 
   // A zoom into a folder that no longer exists falls back to the whole project.
   useEffect(() => {
@@ -80,17 +83,17 @@ function App() {
 
   return (
     <div class="page">
-      <Header report={report} status={status} history={history} />
-      <BandBar report={report} selected={bands} onToggle={toggleBand} />
+      <Header report={report} status={status} history={history} sample={sample} />
       {report.changes && <Changes changes={report.changes} coupling={report.coupling} onSelect={setSelection} />}
       {report.issues && <Checks issues={report.issues} />}
       <section class="panel explore" aria-label="Explore">
         <ExploreHead tab={tab} onTab={setTab} />
+        <BandBar report={report} selected={bands} onToggle={toggleBand} />
         {tab === "map" && <Treemap report={report} zoom={zoom} onZoom={setZoom} bands={bands} onSelect={setSelection} selected={selection} />}
         {tab === "functions" && <FunctionTable report={report} bands={bands} onSelect={setSelection} selected={selection} />}
         {tab === "worst" && <Worst report={report} onSelect={setSelection} selected={selection} />}
       </section>
-      <Drawer report={report} selection={selection} onClose={() => setSelection(undefined)} onSelect={setSelection} />
+      <Drawer report={report} sample={sample} selection={selection} onClose={() => setSelection(undefined)} onSelect={setSelection} />
     </div>
   );
 }
@@ -108,19 +111,22 @@ const HINTS: Record<Tab, string> = {
   worst: "Start here. Each one shows why it scores high.",
 };
 
+const TABS: { id: Tab; label: string }[] = [
+  { id: "map", label: "Heatmap" },
+  { id: "functions", label: "List" },
+  { id: "worst", label: "Worst 10" },
+];
+
+/** Tabs follow the ARIA pattern: one tab stop, Left and Right (or Home and End) move between them. */
 function ExploreHead({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
   return (
     <div class="explore-head">
-      <div class="tabs" role="tablist">
-        <button role="tab" aria-selected={tab === "map"} class="tab" onClick={() => onTab("map")}>
-          Heatmap
-        </button>
-        <button role="tab" aria-selected={tab === "functions"} class="tab" onClick={() => onTab("functions")}>
-          List
-        </button>
-        <button role="tab" aria-selected={tab === "worst"} class="tab" onClick={() => onTab("worst")}>
-          Worst 10
-        </button>
+      <div class="tabs" role="tablist" aria-label="Views" onKeyDown={onTablistKey}>
+        {TABS.map((t) => (
+          <button key={t.id} id={`tab-${t.id}`} role="tab" aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} class="tab" onClick={() => onTab(t.id)}>
+            {t.label}
+          </button>
+        ))}
       </div>
       <p class="hint">{HINTS[tab]}</p>
     </div>

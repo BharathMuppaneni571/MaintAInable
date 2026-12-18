@@ -18,10 +18,24 @@ export function Loading({ message }: { message: string }) {
   );
 }
 
+/** First run: start an analysis, or look around a sample project or the tour first. */
 export function Empty() {
   return (
-    <Prompt title="See which code will be hard to maintain" action="Analyze project">
-      MaintAInable measures every function, weighs it by how often it changes, and gives new code a Pass, Review or Refactor verdict.
+    <Prompt
+      title="See which code will be hard to maintain"
+      action="Analyze project"
+      more={
+        <>
+          <Button onClick={() => vscode.postMessage({ type: "sample" })} title="Opens a made-up project, so you can see the dashboard before analyzing yours">
+            See a sample
+          </Button>
+          <Button kind="ghost" onClick={() => vscode.postMessage({ type: "tour" })}>
+            Take the tour
+          </Button>
+        </>
+      }
+    >
+      MaintAInable measures every function, weighs it by how often it changes, and gives new code a Pass, Review or Refactor verdict. Everything runs on your computer.
     </Prompt>
   );
 }
@@ -35,15 +49,18 @@ export function ErrorState({ message }: { message: string }) {
 }
 
 /** A centred message with one button that starts an analysis. */
-function Prompt({ title, action, error, children }: { title: string; action: string; error?: boolean; children: ComponentChildren }) {
+function Prompt({ title, action, error, more, children }: { title: string; action: string; error?: boolean; more?: ComponentChildren; children: ComponentChildren }) {
   return (
     <div class="state">
       <MapMark />
       <h1 class="state-title">{title}</h1>
       <p class={error ? "state-text error-text" : "state-text"}>{children}</p>
-      <Button kind="primary" onClick={() => vscode.postMessage({ type: "analyze" })}>
-        {action}
-      </Button>
+      <div class="state-actions">
+        <Button kind="primary" onClick={() => vscode.postMessage({ type: "analyze" })}>
+          {action}
+        </Button>
+        {more}
+      </div>
     </div>
   );
 }

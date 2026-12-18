@@ -1,7 +1,7 @@
 // Pure helpers for the dashboard. No DOM, so they run in Node tests.
 
-import { PRESET_LIMITS } from "../src/limits.ts";
-import type { Band, ChangedFunction, FileReport, FunctionReport, Report } from "../src/report.ts";
+import { MEASURES, PRESET_LIMITS, levelOf, limitsFor, type Level } from "../src/limits.ts";
+import type { Band, ChangedFunction, FileReport, FunctionReport, Preset, Report } from "../src/report.ts";
 
 export const CAPS = { cognitive: 30, cyclomatic: 20, nesting: 6, sloc: 100, params: 8 } as const;
 const BALANCED = PRESET_LIMITS.balanced;
@@ -18,6 +18,7 @@ export type MetricKey = keyof typeof CAPS;
 
 // One rule for bands, shared with the extension host.
 export { bandOf } from "../src/model.ts";
+export { limitsFor } from "../src/limits.ts";
 
 export function healthTone(health: number): "good" | "fair" | "poor" {
   return health >= 70 ? "good" : health >= 40 ? "fair" : "poor";
@@ -150,4 +151,74 @@ export function relativeTime(iso: string, now = Date.now()): string {
 
 export function compact(n: number): string {
   return n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+}
+
+/** The change since the previous analysis, or undefined with fewer than two. */
+export function lastChange(history: readonly { health: number }[]): number | undefined {
+  return history.length >= 2 ? history[history.length - 1].health - history[history.length - 2].health : undefined;
+}
+
+function count(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/**
+ * One plain sentence that answers "what should I look at?", then health.
+ * Changed code that needs a look comes first, then critical code, then the all-clear.
+ */
+export function headline(report: Report, history: readonly { health: number }[] = []): string {
+  const c = report.changes;
+  const flagged = c ? c.summary.refactor + c.summary.review : 0;
+  const changed = c?.functions.length ?? 0;
+  let first: string;
+  if (flagged > 0) first = `${count(flagged, "changed function needs", "changed functions need")} a look.`;
+  else if (changed > 0) first = `All ${count(changed, "changed function passes", "changed functions pass")}.`;
+  else if (report.summary.critical > 0) first = `${count(report.summary.critical, "function is", "functions are")} critical.`;
+  else if (report.summary.hot > 0) first = `${count(report.summary.hot, "function runs", "functions run")} hot. Nothing is critical.`;
+  else first = "Nothing needs a look right now.";
+  const d = lastChange(history);
+  const health = d ? `Health ${report.summary.health}, ${d > 0 ? "up" : "down"} ${Math.abs(d)}.` : `Health ${report.summary.health}.`;
+  return `${first} ${health}`;
+}
+
+/** Paths of files with new or changed functions, for outlining them on the map. */
+export function changedPaths(report: Report): Set<string> {
+  return new Set((report.changes?.functions ?? []).map((c) => c.path));
+}
+
+export interface VerdictRow {
+  label: string;
+  before?: number;
+  now: number;
+  review: number;
+  refactor: number;
+  level: Level;
+}
+
+/**
+ * Each measure next to its limits, with the value before the change: the
+ * numbers behind a verdict. Measures that are fine and didn't grow are left
+ * out, so the table shows only what the verdict is about.
+ */
+export function verdictRows(change: ChangedFunction, preset: Preset | undefined): VerdictRow[] {
+  const limits = limitsFor(preset);
+  const rows: VerdictRow[] = [];
+  for (const { key, label } of MEASURES) {
+    const now = change.metrics[key];
+    const before = change.before?.[key];
+    const level = levelOf(now, limits[key]);
+    if (level === "ok" && !(before !== undefined && now > before)) continue;
+    rows.push({ label, before, now, review: limits[key].review, refactor: limits[key].refactor, level });
+  }
+  return rows;
+}
+
+/** Points for a small line chart of `values`, scaled between their own low and high. */
+export function linePoints(values: readonly number[], width: number, height: number, pad = 3): { x: number; y: number }[] {
+  if (values.length === 0) return [];
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const span = Math.max(1, hi - lo);
+  const step = values.length > 1 ? (width - 2 * pad) / (values.length - 1) : 0;
+  return values.map((v, i) => ({ x: pad + i * step, y: height - pad - ((v - lo) / span) * (height - 2 * pad) }));
 }

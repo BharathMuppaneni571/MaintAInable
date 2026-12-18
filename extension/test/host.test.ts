@@ -150,6 +150,13 @@ test("activates, analyzes the repo and fills every view", { skip: !ready && "bui
   assert.equal(panel.viewType, "maintainable.dashboard");
   panel.receive({ type: "ready" });
   assert.deepEqual(panel.webview.posted.at(-1), { type: "focus", id: checked });
+  // The drawer asks for this function's history: read from local git, one point per commit that changed it.
+  panel.receive({ type: "history", id: checked });
+  const historyReply = await waitFor(() => panel.webview.posted.find((m: { type: string; id?: string }) => m.type === "history" && m.id === checked));
+  assert.equal(historyReply.error, undefined);
+  assert.ok(Array.isArray(historyReply.points) && historyReply.points.length >= 1);
+  assert.match(historyReply.points[0].commit, /^[0-9a-f]{7}$/);
+  assert.equal(typeof historyReply.points[0].cognitive, "number");
   // Outside any function, it says so instead.
   fake.window.activeTextEditor.selection = { active: new fake.Position(0, 0), start: new fake.Position(0, 0) };
   assert.equal(await s.commands.get("maintainable.checkFunction")(), undefined);
@@ -346,3 +353,14 @@ test("the bug hunt plays once per file, and edits or tab switches never replay i
   fake.window.visibleTextEditors = [];
   for (const d of context.subscriptions) d.dispose();
 });
+
+/** Polls until `get` returns something, for replies the host sends after a CLI run. */
+async function waitFor<T>(get: () => T | undefined, ms = 20_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = get();
+    if (v !== undefined) return v;
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}

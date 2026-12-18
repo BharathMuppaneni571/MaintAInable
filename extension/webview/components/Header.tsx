@@ -1,18 +1,51 @@
 import { healthChange, type Snapshot } from "../../src/history.ts";
 import type { RunStatus } from "../../src/messages.ts";
 import type { Report } from "../../src/report.ts";
-import { compact, healthTone, healthWord, relativeTime } from "../data.ts";
-import { vscode } from "../vscode.ts";
+import { useEffect, useState } from "preact/hooks";
+import { compact, headline, healthTone, healthWord, lastChange, relativeTime } from "../data.ts";
+import { reducedMotion, saveState, savedValue, vscode } from "../vscode.ts";
 import { Button } from "./common.tsx";
 
-export function HealthRing({ health, size = 112 }: { health: number; size?: number }) {
+/**
+ * The health number as shown: it counts up from the last value this page
+ * showed, so it moves on the first open and when health changes, and stays
+ * still on every other visit.
+ */
+function useShownHealth(health: number): number {
+  const [value, setValue] = useState(() => (savedValue<number>("shownHealth") === health ? health : (savedValue<number>("shownHealth") ?? 0)));
+  useEffect(() => {
+    const from = savedValue<number>("shownHealth") ?? 0;
+    saveState({ shownHealth: health });
+    if (from === health || reducedMotion()) {
+      setValue(health);
+      return;
+    }
+    const start = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - start) / RING_MS);
+      setValue(Math.round(from + (health - from) * (1 - (1 - p) ** 3)));
+      if (p < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [health]);
+  return value;
+}
+
+/** How long the ring takes to count up: under 600 ms. */
+const RING_MS = 500;
+
+export function HealthRing({ health, change, size = 112 }: { health: number; change?: number; size?: number }) {
+  const shown = useShownHealth(health);
   const stroke = 9;
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   const tone = healthTone(health);
+  const label = `Health ${health} of 100${change ? `, ${change > 0 ? "up" : "down"} ${Math.abs(change)} since the last analysis` : ""}`;
   return (
-    <div class={`ring ring-${tone}`} style={{ width: size, height: size }} role="img" aria-label={`Health ${health} of 100`}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+    <div class={`ring ring-${tone}`} style={{ width: size, height: size }} role="img" aria-label={label}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
         <circle class="ring-track" cx={size / 2} cy={size / 2} r={r} stroke-width={stroke} fill="none" />
         <circle
           class="ring-value"
@@ -23,30 +56,46 @@ export function HealthRing({ health, size = 112 }: { health: number; size?: numb
           fill="none"
           stroke-linecap="round"
           stroke-dasharray={c}
-          style={{ "--ring-c": c, "--ring-offset": c * (1 - health / 100) }}
+          stroke-dashoffset={c * (1 - shown / 100)}
           transform={`rotate(-90 ${size / 2} ${size / 2})`}
         />
       </svg>
-      <div class="ring-label">
-        <span class="ring-number">{health}</span>
+      <div class="ring-label" aria-hidden="true">
+        <span class="ring-number">{shown}</span>
         <span class="ring-caption">health</span>
       </div>
+      {change ? (
+        <span class={`ring-chip ${change > 0 ? "chip-up" : "chip-down"}`} aria-hidden="true">
+          {change > 0 ? `+${change}` : `−${Math.abs(change)}`}
+        </span>
+      ) : null}
     </div>
   );
 }
 
-export function Header({ report, status, history = [] }: { report: Report; status: RunStatus; history?: Snapshot[] }) {
+interface HeaderProps {
+  report: Report;
+  status: RunStatus;
+  history?: Snapshot[];
+  /** Showing the made-up sample project, not the user's own. */
+  sample?: boolean;
+}
+
+export function Header({ report, status, history = [], sample }: HeaderProps) {
   const s = report.summary;
   const name = report.root.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() || "Project";
   return (
     <header class="header">
-      <HealthRing health={s.health} />
+      <HealthRing health={s.health} change={lastChange(history)} />
       <div class="header-main">
-        <div class="eyebrow">MaintAInable</div>
+        <div class="eyebrow">{sample ? "Sample project" : "MaintAInable"}</div>
         <h1 class="title">
           {name}
           <span class={`title-word tone-${healthTone(s.health)}`}>{healthWord(s.health)}</span>
         </h1>
+        <p class="headline" role="status">
+          {headline(report, history)}
+        </p>
         <dl class="facts">
           <Fact label="Files" value={compact(s.files)} />
           <Fact label="Functions" value={compact(s.functions)} />
@@ -54,13 +103,8 @@ export function Header({ report, status, history = [] }: { report: Report; statu
           <Fact label="Hot" value={String(s.hot)} tone={s.hot ? "hot" : undefined} />
           <Fact label="Critical" value={String(s.critical)} tone={s.critical ? "critical" : undefined} />
         </dl>
-        <Trend history={history} />
-        <p class="subtle">
-          {report.git.available
-            ? `History: last ${report.git.windowDays} days, ${report.git.commitsScanned} commits${report.git.shallow ? " (shallow clone)" : ""}.`
-            : report.git.note ?? "No git history, so risk uses complexity only."}{" "}
-          Analyzed {relativeTime(report.generatedAt)}.
-        </p>
+        {!sample && <Trend history={history} />}
+        <p class="subtle">{sample ? "A made-up shop project, so you can see what MaintAInable shows. Analyze your own project to replace it." : sourceNote(report)}</p>
       </div>
       <div class="header-actions">
         {status.kind === "running" ? (
@@ -70,15 +114,24 @@ export function Header({ report, status, history = [] }: { report: Report; statu
           </span>
         ) : (
           <Button kind="primary" onClick={() => vscode.postMessage({ type: "analyze" })}>
-            Analyze again
+            {sample ? "Analyze my project" : "Analyze again"}
           </Button>
         )}
-        <Button kind="ghost" onClick={() => vscode.postMessage({ type: "export" })} title="Save the report as a page you can open in any browser or print to PDF, or as JSON">
-          Export
-        </Button>
+        {!sample && (
+          <Button kind="ghost" onClick={() => vscode.postMessage({ type: "export" })} title="Save the report as a page you can open in any browser or print to PDF, or as JSON">
+            Export
+          </Button>
+        )}
       </div>
     </header>
   );
+}
+
+function sourceNote(report: Report): string {
+  const git = report.git.available
+    ? `History: last ${report.git.windowDays} days, ${report.git.commitsScanned} commits${report.git.shallow ? " (shallow clone)" : ""}.`
+    : (report.git.note ?? "No git history, so risk uses complexity only.");
+  return `${git} Analyzed ${relativeTime(report.generatedAt)}.`;
 }
 
 /** Health over time, from snapshots this computer kept after each analysis. */

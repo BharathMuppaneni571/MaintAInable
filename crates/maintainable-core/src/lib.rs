@@ -13,6 +13,7 @@ pub mod config;
 pub mod walk;
 pub mod score;
 pub mod churn;
+pub mod history;
 pub mod cache;
 pub mod changes;
 pub mod checks;

@@ -1,14 +1,21 @@
 // The dashboard panel. One panel per window; it follows the store.
 
+import * as fs from "node:fs";
 import * as vscode from "vscode";
+import { functionHistory } from "./analyzer.ts";
 import { enabledChecks, withEnabledIssues } from "./checks.ts";
 import type { FromWebview, ToWebview } from "./messages.ts";
+import type { HistoryPoint, Report } from "./report.ts";
 import type { Store } from "./store.ts";
 
 export class Dashboard implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
   private ready = false;
   private pendingFocus: string | undefined;
+  /** True while the dashboard shows the made-up sample project, until a real report arrives. */
+  private sample = false;
+  /** Function histories already read, keyed by report time and id. */
+  private readonly histories = new Map<string, Promise<HistoryPoint[]>>();
   private readonly context: vscode.ExtensionContext;
   private readonly store: Store;
   private readonly subs: vscode.Disposable[];
@@ -72,6 +79,48 @@ export class Dashboard implements vscode.Disposable {
       case "copyPrompt":
         void vscode.commands.executeCommand("maintainable.copyFixPrompt", m.path, m.id);
         break;
+      case "history":
+        void this.postHistory(m.id);
+        break;
+      case "sample":
+        this.sample = true;
+        this.postReport();
+        break;
+      case "tour":
+        void vscode.commands.executeCommand("workbench.action.openWalkthrough", `${this.context.extension?.id ?? "BharathMuppaneni.maintainable"}#maintainable.start`, false);
+        break;
+    }
+  }
+
+  /** Reads one function's history with the analyzer, once per analysis, and sends it to the page. */
+  private async postHistory(id: string): Promise<void> {
+    const root = this.store.root;
+    const report = this.store.report;
+    if (!root || !report || this.sample) {
+      this.post({ type: "history", id, points: [] });
+      return;
+    }
+    const key = `${report.generatedAt}\n${id}`;
+    let pending = this.histories.get(key);
+    if (!pending) {
+      if (this.histories.size > 50) this.histories.clear();
+      pending = functionHistory(this.context, root, id);
+      this.histories.set(key, pending);
+    }
+    try {
+      this.post({ type: "history", id, points: await pending });
+    } catch (e) {
+      this.histories.delete(key);
+      this.post({ type: "history", id, error: (e as Error).message });
+    }
+  }
+
+  private sampleReport(): Report | undefined {
+    try {
+      const file = vscode.Uri.joinPath(this.context.extensionUri, "media", "sample-report.json").fsPath;
+      return JSON.parse(fs.readFileSync(file, "utf8")) as Report;
+    } catch {
+      return undefined;
     }
   }
 
@@ -79,6 +128,11 @@ export class Dashboard implements vscode.Disposable {
     if (!this.ready) return;
     const config = vscode.workspace.getConfiguration("maintainable");
     const enabled = enabledChecks((k) => config.get<boolean>(`checks.${k}`));
+    if (this.store.report) this.sample = false;
+    if (this.sample) {
+      this.post({ type: "report", report: this.sampleReport(), status: this.store.state, history: [], sample: true });
+      return;
+    }
     const report = this.store.report && withEnabledIssues(this.store.report, enabled);
     this.post({ type: "report", report, status: this.store.state, history: this.store.history });
   }

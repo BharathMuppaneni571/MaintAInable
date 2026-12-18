@@ -1,7 +1,8 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import type { ChangedFunction, Changes as ChangesData, Coupling, Metrics } from "../../src/report.ts";
 import { missingPartners } from "../../src/coupling.ts";
 import { verdictOrder } from "../data.ts";
+import { saveState, savedValue } from "../vscode.ts";
 import { Location, VerdictGlyph, VerdictPill } from "./common.tsx";
 import type { Selection } from "./Drawer.tsx";
 
@@ -12,7 +13,10 @@ export function Changes({ changes, coupling, onSelect }: { changes: ChangesData;
   const flagged = sorted.filter((c) => c.verdict !== "pass");
   const passed = sorted.filter((c) => c.verdict === "pass");
   const base = changes.base === "HEAD" ? "your last commit" : changes.base;
-  const missing = missingPartners(coupling, changes.functions.map((c) => c.path));
+  const missing = missingPartners(
+    coupling,
+    changes.functions.map((c) => c.path),
+  );
 
   return (
     <section class="panel changes" aria-label="Changes">
@@ -38,7 +42,7 @@ export function Changes({ changes, coupling, onSelect }: { changes: ChangesData;
           ))}
         </ul>
       )}
-      {flagged.length === 0 && passed.length > 0 && <p class="all-pass">Everything you changed is within the limits for new code.</p>}
+      {flagged.length === 0 && passed.length > 0 && <CleanPass ids={passed.map((c) => c.id)} />}
       {passed.length > 0 && (
         <div class="pass-group">
           <button class="link" aria-expanded={showPass} onClick={() => setShowPass(!showPass)}>
@@ -69,7 +73,9 @@ export function Changes({ changes, coupling, onSelect }: { changes: ChangesData;
               <li key={m.path}>
                 <button class="row-button" onClick={() => onSelect({ kind: "file", path: m.path })} title={`${m.shared} commits changed both`}>
                   <span class="fn-name">{m.path.split("/").pop()}</span>
-                  <span class="subtle">with {m.with.split("/").pop()}, {m.shared} times</span>
+                  <span class="subtle">
+                    with {m.with.split("/").pop()}, {m.shared} times
+                  </span>
                 </button>
               </li>
             ))}
@@ -132,5 +138,23 @@ export function Deltas({ now, before }: { now: Metrics; before?: Metrics }) {
         );
       })}
     </div>
+  );
+}
+
+/**
+ * Every changed function passes: a quiet check mark that draws itself the
+ * first time this set of changes passes, and stays still after that.
+ */
+function CleanPass({ ids }: { ids: string[] }) {
+  const key = [...ids].sort().join("\n");
+  const [draw] = useState(() => savedValue<string>("cleanPass") !== key);
+  useEffect(() => saveState({ cleanPass: key }), [key]);
+  return (
+    <p class="clean-pass" role="status">
+      <svg class={`clean-mark ${draw ? "draw" : ""}`} width="20" height="20" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M3 8.5l3.2 3.2L13 4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      {ids.length === 1 ? "The changed function passes." : `All ${ids.length} changed functions pass.`}
+    </p>
   );
 }
