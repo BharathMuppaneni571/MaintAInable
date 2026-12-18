@@ -22,8 +22,24 @@ import { OverviewTree, type RevealArgs } from "./tree.ts";
 import { Pause } from "./pause.ts";
 import { FocusMode, ProblemHighlights, ScoreChips } from "./overlays.ts";
 
-const SUPPORTED = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|rs|go|java|cs)$/i;
-const SELECTOR: vscode.DocumentSelector = ["typescript", "typescriptreact", "javascript", "javascriptreact", "python", "rust", "go", "java", "csharp"].map((language) => ({
+const SUPPORTED = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|rs|go|java|cs|php|phtml|rb|rake|kt|kts|swift|c|h|cpp|cc|cxx|c\+\+|hpp|hh|hxx|h\+\+|ipp|inl)$/i;
+const SELECTOR: vscode.DocumentSelector = [
+  "typescript",
+  "typescriptreact",
+  "javascript",
+  "javascriptreact",
+  "python",
+  "rust",
+  "go",
+  "java",
+  "csharp",
+  "php",
+  "ruby",
+  "kotlin",
+  "swift",
+  "c",
+  "cpp",
+].map((language) => ({
   language,
   scheme: "file",
 }));
@@ -160,7 +176,7 @@ async function checkFunction(runner: Runner, store: Store, dashboard: Dashboard)
   const editor = vscode.window.activeTextEditor;
   const doc = editor?.document;
   if (!editor || !doc || doc.uri.scheme !== "file" || !SUPPORTED.test(doc.uri.fsPath)) {
-    void vscode.window.showInformationMessage("Open a TypeScript, JavaScript, Python, Rust, Go, Java or C# file first.");
+    void vscode.window.showInformationMessage("Open a file in one of the supported languages first, such as TypeScript, Python, Java, C# or C++.");
     return undefined;
   }
   // The analyzer reads the file from disk, so unsaved edits aren't seen yet.
@@ -289,7 +305,7 @@ class Runner implements vscode.Disposable {
   async analyzeActiveFile({ save = true }: { save?: boolean } = {}): Promise<void> {
     const doc = vscode.window.activeTextEditor?.document;
     if (!doc || doc.uri.scheme !== "file" || !SUPPORTED.test(doc.uri.fsPath)) {
-      void vscode.window.showInformationMessage("Open a TypeScript, JavaScript, Python, Rust, Go, Java or C# file first.");
+      void vscode.window.showInformationMessage("Open a file in one of the supported languages first, such as TypeScript, Python, Java, C# or C++.");
       return;
     }
     if (this.store.isPaused(doc.uri.fsPath)) return offerResume("MaintAInable is paused for this file.");

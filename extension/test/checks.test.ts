@@ -53,6 +53,7 @@ test("counts by kind keep the CHECKS order", () => {
 test("ignore comments use the file's comment style", () => {
   assert.equal(ignoreComment("python", "    ", "generated"), "    # maintainable-ignore: generated\n");
   assert.equal(ignoreComment("typescript", "\t"), "\t// maintainable-ignore: reason\n");
+  assert.equal(ignoreComment("ruby", "  "), "  # maintainable-ignore: reason\n");
 });
 
 test("the dashboard gets only switched-on issues", () => {

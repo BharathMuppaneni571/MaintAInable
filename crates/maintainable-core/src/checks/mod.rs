@@ -55,8 +55,11 @@ impl<'a> Text<'a> {
 
 pub(crate) fn is_comment_line(lang: &str, line: &str) -> bool {
     let t = line.trim_start();
-    if lang == "python" {
+    if lang == "python" || lang == "ruby" {
         return t.starts_with('#');
+    }
+    if lang == "php" && t.starts_with('#') && !t.starts_with("#[") {
+        return true;
     }
     t.starts_with("//") || t.starts_with("/*") || t.starts_with("* ") || t == "*" || t.starts_with("*/")
 }

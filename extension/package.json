@@ -205,15 +205,15 @@
         },
         {
           "command": "maintainable.checkFunction",
-          "when": "editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/"
+          "when": "editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp|php|ruby|kotlin|swift|c|cpp)$/"
         },
         {
           "command": "maintainable.fixWithAi",
-          "when": "editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/"
+          "when": "editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp|php|ruby|kotlin|swift|c|cpp)$/"
         },
         {
           "command": "maintainable.explainFunction",
-          "when": "editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/"
+          "when": "editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp|php|ruby|kotlin|swift|c|cpp)$/"
         },
         {
           "command": "maintainable.setCheck",
@@ -278,24 +278,24 @@
       "editor/context": [
         {
           "command": "maintainable.checkFunction",
-          "when": "resourceScheme == file && editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/",
+          "when": "resourceScheme == file && editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp|php|ruby|kotlin|swift|c|cpp)$/",
           "group": "1_maintainable@1"
         },
         {
           "command": "maintainable.explainFunction",
-          "when": "resourceScheme == file && editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/",
+          "when": "resourceScheme == file && editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp|php|ruby|kotlin|swift|c|cpp)$/",
           "group": "1_maintainable@2"
         },
         {
           "command": "maintainable.fixWithAi",
-          "when": "resourceScheme == file && editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/",
+          "when": "resourceScheme == file && editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp|php|ruby|kotlin|swift|c|cpp)$/",
           "group": "1_maintainable@3"
         }
       ],
       "editor/title": [
         {
           "command": "maintainable.toggleFocus",
-          "when": "maintainable.hasReport && editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/",
+          "when": "maintainable.hasReport && editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp|php|ruby|kotlin|swift|c|cpp)$/",
           "group": "navigation@90"
         }
       ]
@@ -615,7 +615,7 @@
         "command": "maintainable.checkFunction",
         "key": "ctrl+alt+m",
         "mac": "cmd+alt+m",
-        "when": "editorTextFocus && editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp)$/"
+        "when": "editorTextFocus && editorLangId =~ /^(typescript|typescriptreact|javascript|javascriptreact|python|rust|go|java|csharp|php|ruby|kotlin|swift|c|cpp)$/"
       }
     ]
   },

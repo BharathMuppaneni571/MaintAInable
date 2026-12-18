@@ -86,6 +86,24 @@ fn java() -> tree_sitter::Language {
 fn cs() -> tree_sitter::Language {
     tree_sitter_c_sharp::LANGUAGE.into()
 }
+fn php() -> tree_sitter::Language {
+    tree_sitter_php::LANGUAGE_PHP.into()
+}
+fn rb() -> tree_sitter::Language {
+    tree_sitter_ruby::LANGUAGE.into()
+}
+fn kt() -> tree_sitter::Language {
+    tree_sitter_kotlin_ng::LANGUAGE.into()
+}
+fn swift() -> tree_sitter::Language {
+    tree_sitter_swift::LANGUAGE.into()
+}
+fn c() -> tree_sitter::Language {
+    tree_sitter_c::LANGUAGE.into()
+}
+fn cpp() -> tree_sitter::Language {
+    tree_sitter_cpp::LANGUAGE.into()
+}
 
 const JS_NAMED: &[&str] = &[
     "function_declaration",
@@ -285,12 +303,191 @@ pub static CSHARP: LangSpec = LangSpec {
     implicit_params: &[],
 };
 
-pub static ALL: &[&LangSpec] = &[&TYPESCRIPT, &TSX, &JAVASCRIPT, &PYTHON, &RUST, &GO, &JAVA, &CSHARP];
+pub static PHP: LangSpec = LangSpec {
+    id: "php",
+    extensions: &["php", "phtml"],
+    language: php,
+    named_function_kinds: &["function_definition", "method_declaration"],
+    anonymous_function_kinds: &["anonymous_function", "arrow_function"],
+    container_kinds: &["class_declaration", "interface_declaration", "trait_declaration", "enum_declaration"],
+    if_kinds: &["if_statement"],
+    else_kinds: &["else_clause"],
+    elif_kinds: &["else_if_clause"],
+    loop_kinds: &["for_statement", "foreach_statement", "while_statement", "do_statement"],
+    switch_kinds: &["switch_statement", "match_expression"],
+    // `default_statement` and `match_default_expression` are separate kinds
+    case_kinds: &["case_statement", "match_conditional_expression"],
+    catch_kinds: &["catch_clause"],
+    ternary_kinds: &["conditional_expression"],
+    logical_kinds: &["binary_expression"],
+    logical_operators: &["&&", "||", "and", "or", "??"],
+    comprehension_kinds: &[],
+    call_kinds: &["function_call_expression", "member_call_expression", "scoped_call_expression"],
+    jump_kinds: &[],
+    goto_kinds: &["goto_statement"],
+    comment_kinds: &["comment"],
+    param_style: ParamStyle::Plain,
+    implicit_params: &[],
+};
+
+pub static RUBY: LangSpec = LangSpec {
+    id: "ruby",
+    extensions: &["rb", "rake"],
+    language: rb,
+    named_function_kinds: &["method", "singleton_method"],
+    anonymous_function_kinds: &["lambda", "block", "do_block"],
+    container_kinds: &["class", "module", "singleton_class"],
+    // `elsif` only ever appears as the `alternative` of an `if`, so it reads as `else if`
+    if_kinds: &["if", "unless", "elsif", "if_modifier", "unless_modifier"],
+    else_kinds: &["else"],
+    elif_kinds: &[],
+    loop_kinds: &["while", "until", "for", "while_modifier", "until_modifier"],
+    switch_kinds: &["case", "case_match"],
+    case_kinds: &["when", "in_clause"],
+    catch_kinds: &["rescue", "rescue_modifier"],
+    ternary_kinds: &["conditional"],
+    logical_kinds: &["binary"],
+    logical_operators: &["&&", "||", "and", "or"],
+    comprehension_kinds: &[],
+    call_kinds: &["call"],
+    jump_kinds: &[],
+    goto_kinds: &[],
+    comment_kinds: &["comment"],
+    param_style: ParamStyle::Plain,
+    implicit_params: &[],
+};
+
+pub static KOTLIN: LangSpec = LangSpec {
+    id: "kotlin",
+    extensions: &["kt", "kts"],
+    language: kt,
+    named_function_kinds: &["function_declaration", "secondary_constructor"],
+    anonymous_function_kinds: &["lambda_literal", "anonymous_function"],
+    container_kinds: &["class_declaration", "object_declaration", "companion_object"],
+    // the `else` branch has no field or wrapper; extract.rs takes the node after the `else` keyword
+    if_kinds: &["if_expression"],
+    else_kinds: &[],
+    elif_kinds: &[],
+    loop_kinds: &["for_statement", "while_statement", "do_while_statement"],
+    switch_kinds: &["when_expression"],
+    // `when_entry` counts unless it is the `else` entry (see extract.rs)
+    case_kinds: &[],
+    catch_kinds: &["catch_block"],
+    ternary_kinds: &[],
+    logical_kinds: &["binary_expression"],
+    logical_operators: &["&&", "||", "?:"],
+    comprehension_kinds: &[],
+    call_kinds: &["call_expression"],
+    jump_kinds: &[],
+    goto_kinds: &[],
+    comment_kinds: &["line_comment", "block_comment"],
+    param_style: ParamStyle::Plain,
+    implicit_params: &[],
+};
+
+pub static SWIFT: LangSpec = LangSpec {
+    id: "swift",
+    extensions: &["swift"],
+    language: swift,
+    named_function_kinds: &["function_declaration", "init_declaration", "deinit_declaration", "subscript_declaration"],
+    anonymous_function_kinds: &["lambda_literal"],
+    container_kinds: &["class_declaration", "protocol_declaration"],
+    // the `else` branch has no field or wrapper; extract.rs takes the node after the `else` keyword
+    if_kinds: &["if_statement", "guard_statement"],
+    else_kinds: &[],
+    elif_kinds: &[],
+    loop_kinds: &["for_statement", "while_statement", "repeat_while_statement"],
+    switch_kinds: &["switch_statement"],
+    // `switch_entry` counts when it starts with `case` (see extract.rs)
+    case_kinds: &[],
+    catch_kinds: &["catch_block"],
+    ternary_kinds: &["ternary_expression"],
+    logical_kinds: &["conjunction_expression", "disjunction_expression", "nil_coalescing_expression"],
+    logical_operators: &["&&", "||", "??"],
+    comprehension_kinds: &[],
+    call_kinds: &["call_expression"],
+    jump_kinds: &[],
+    goto_kinds: &[],
+    comment_kinds: &["comment", "multiline_comment"],
+    param_style: ParamStyle::Plain,
+    implicit_params: &[],
+};
+
+macro_rules! c_like {
+    ($id:expr, $exts:expr, $lang:expr, $anon:expr, $containers:expr, $loops:expr, $catch:expr, $ops:expr) => {
+        LangSpec {
+            id: $id,
+            extensions: $exts,
+            language: $lang,
+            named_function_kinds: &["function_definition"],
+            anonymous_function_kinds: $anon,
+            container_kinds: $containers,
+            if_kinds: &["if_statement"],
+            else_kinds: &["else_clause"],
+            elif_kinds: &[],
+            loop_kinds: $loops,
+            switch_kinds: &["switch_statement"],
+            // `case_statement` counts unless it is `default` (see extract.rs)
+            case_kinds: &[],
+            catch_kinds: $catch,
+            ternary_kinds: &["conditional_expression"],
+            logical_kinds: &["binary_expression"],
+            logical_operators: $ops,
+            comprehension_kinds: &[],
+            call_kinds: &["call_expression"],
+            jump_kinds: &[],
+            goto_kinds: &["goto_statement"],
+            comment_kinds: &["comment"],
+            param_style: ParamStyle::Plain,
+            implicit_params: &[],
+        }
+    };
+}
+
+pub static C: LangSpec = c_like!(
+    "c",
+    &["c"],
+    c,
+    &[],
+    &[],
+    &["for_statement", "while_statement", "do_statement"],
+    &[],
+    &["&&", "||"]
+);
+
+// `.h` goes to C++: its grammar also reads plain C headers, the C grammar does not read C++ ones.
+pub static CPP: LangSpec = c_like!(
+    "cpp",
+    &["cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++", "h", "ipp", "inl"],
+    cpp,
+    &["lambda_expression"],
+    &["class_specifier", "struct_specifier", "union_specifier", "namespace_definition"],
+    &["for_statement", "for_range_loop", "while_statement", "do_statement"],
+    &["catch_clause"],
+    &["&&", "||", "and", "or"]
+);
+
+pub static ALL: &[&LangSpec] = &[
+    &TYPESCRIPT,
+    &TSX,
+    &JAVASCRIPT,
+    &PYTHON,
+    &RUST,
+    &GO,
+    &JAVA,
+    &CSHARP,
+    &PHP,
+    &RUBY,
+    &KOTLIN,
+    &SWIFT,
+    &C,
+    &CPP,
+];
 
 /// Versions of the grammars compiled in. Part of the cache key, so a grammar
 /// upgrade never serves stale metrics.
-pub const GRAMMAR_SET: &str =
-    "ts0.27.3;typescript0.23.2;javascript0.25.0;python0.25.0;rust0.24.2;go0.25.0;java0.23.5;csharp0.25.0";
+pub const GRAMMAR_SET: &str = "ts0.27.3;typescript0.23.2;javascript0.25.0;python0.25.0;rust0.24.2;go0.25.0;java0.23.5;csharp0.25.0;\
+php0.25.2;ruby0.23.1;kotlin-ng1.1.0;swift0.7.4;c0.24.2;cpp0.23.4";
 
 pub fn for_path(path: &Path) -> Option<&'static LangSpec> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -318,5 +515,8 @@ mod tests {
         assert_eq!(for_path(Path::new("a/b.tsx")).unwrap().id, "tsx");
         assert_eq!(for_path(Path::new("a/b.PY")).unwrap().id, "python");
         assert!(for_path(Path::new("a/b.txt")).is_none());
+        assert_eq!(for_path(Path::new("a/b.kt")).unwrap().id, "kotlin");
+        assert_eq!(for_path(Path::new("a/b.h")).unwrap().id, "cpp");
+        assert_eq!(for_path(Path::new("a/b.c")).unwrap().id, "c");
     }
 }

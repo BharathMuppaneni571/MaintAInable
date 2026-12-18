@@ -198,7 +198,8 @@ test("activates, analyzes the repo and fills every view", { skip: !ready && "bui
   s.pick = undefined;
   const labels = menu.map((i) => i.label);
   assert.equal(labels[0], "In this file");
-  assert.ok(labels.includes("$(error) Walker.walk") || labels.includes("$(warning) Walker.walk"), labels.join(", "));
+  // Which functions come first depends on what is changed in this repo right now, so only the shape is checked.
+  assert.match(labels[1], /^\$\((error|warning)\) \S/, labels.join(", "));
   assert.ok(labels.includes("$(graph) Open Dashboard"));
   assert.ok(labels.includes("$(debug-pause) Pause…"));
 

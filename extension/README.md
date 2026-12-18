@@ -20,7 +20,7 @@ Everything runs on your computer. Your code is never uploaded. See [Privacy](#pr
 - **Six extra checks** for problems AI-written code often has, like made-up package names and keys written into the code. See [Other checks](#other-checks).
 - **A sidebar and status bar** that show what to look at first. **Next up** at the top of the sidebar names the one function to fix first, with a Fix with AI button beside it, and the health line shows a small trend of your recent scans.
 
-Works with TypeScript, JavaScript (including JSX and TSX), Python, Rust, Go, Java and C#.
+Works with TypeScript, JavaScript (including JSX and TSX), Python, Rust, Go, Java, C#, PHP, Ruby, Kotlin, Swift, C and C++.
 
 ## Getting started
 

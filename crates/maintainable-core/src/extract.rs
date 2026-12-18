@@ -151,6 +151,11 @@ fn collect_sites<'t>(spec: &LangSpec, src: &[u8], node: Node<'t>, scope: &mut Ve
                 added += 1;
             }
         }
+        // C++ `int Shop::total()` defined outside the class
+        if let Some((Some(owner), _)) = c_declarator_name(src, node) {
+            scope.push(owner);
+            added += 1;
+        }
         scope.push(name.clone());
         added += 1;
         out.push(Site { node, name, qualified: scope.join(".") });
@@ -200,6 +205,12 @@ fn named_function_name(spec: &LangSpec, src: &[u8], node: Node) -> String {
     if node.kind() == "operator_declaration" {
         return "operator".into();
     }
+    if node.kind() == "deinit_declaration" {
+        return "deinit".into();
+    }
+    if let Some((_, name)) = c_declarator_name(src, node) {
+        return name;
+    }
     let _ = spec;
     "(anonymous)".into()
 }
@@ -243,6 +254,24 @@ fn anonymous_function_name(src: &[u8], node: Node) -> Option<String> {
             let p = parent.child_by_field_name("pattern")?;
             (p.kind() == "identifier").then(|| text(src, p).to_string())
         }
+        "init_declarator" => {
+            // C++ `auto f = [](int z) { ... };`
+            let d = parent.child_by_field_name("declarator")?;
+            (d.id() != node.id()).then(|| text(src, d).to_string())
+        }
+        "property_declaration" => {
+            // Swift `let f = { ... }` (field `name`), Kotlin `val f = { ... }` (a `variable_declaration`)
+            let n = parent.child_by_field_name("name").or_else(|| {
+                let mut c = parent.walk();
+                let first = parent.named_children(&mut c).find(|n| n.kind() == "variable_declaration");
+                first
+            })?;
+            if n.id() == node.id() {
+                return None;
+            }
+            let t = text(src, n);
+            Some(t.split(':').next().unwrap_or(t).trim().to_string())
+        }
         "expression_list" => {
             // Go: `f := func() {...}` / `f = func() {...}`
             let decl = parent.parent()?;
@@ -277,6 +306,9 @@ fn container_name(src: &[u8], node: Node) -> String {
     if let Some(n) = node.child_by_field_name("name") {
         return text(src, n).to_string();
     }
+    if node.kind() == "companion_object" {
+        return "Companion".into();
+    }
     if node.kind() == "impl_item" {
         if let Some(t) = node.child_by_field_name("type") {
             let t = text(src, t);
@@ -291,6 +323,37 @@ fn container_name(src: &[u8], node: Node) -> String {
         }
     }
     "(anonymous)".into()
+}
+
+/// C and C++ keep a function's name inside its declarator:
+/// `int *total(int a)` or `int Shop::total(int a)`. Gives the owner (`Shop`, if any) and the name.
+fn c_declarator_name(src: &[u8], node: Node) -> Option<(Option<String>, String)> {
+    if node.kind() != "function_definition" || node.child_by_field_name("name").is_some() {
+        return None;
+    }
+    let f = c_function_declarator(node)?;
+    let d = f.child_by_field_name("declarator")?;
+    let t = text(src, d).trim();
+    let t = t.split('<').next().unwrap_or(t);
+    match t.rsplit_once("::") {
+        Some((owner, name)) => {
+            let owner = owner.rsplit("::").next().unwrap_or(owner).trim();
+            Some(((!owner.is_empty()).then(|| owner.to_string()), name.trim().to_string()))
+        }
+        None => Some((None, t.trim().to_string())),
+    }
+}
+
+/// Follows `declarator` fields (pointers, references) down to the function declarator.
+fn c_function_declarator(node: Node) -> Option<Node> {
+    let mut d = node.child_by_field_name("declarator")?;
+    for _ in 0..8 {
+        if matches!(d.kind(), "function_declarator" | "abstract_function_declarator") {
+            return Some(d);
+        }
+        d = d.child_by_field_name("declarator")?;
+    }
+    None
 }
 
 fn go_receiver(src: &[u8], node: Node) -> Option<String> {
@@ -478,10 +541,18 @@ impl<'a> Walker<'a> {
             .enumerate()
             .map(|(i, ch)| (ch, node.field_name_for_child(i as u32)))
             .collect();
+        // Kotlin and Swift put the else branch straight after the `else` keyword, with no field.
+        // A Swift `guard ... else` has no other branch, so it gets no `else` point.
+        let bare_else = node.kind() != "guard_statement";
+        let mut after_else = false;
         for (child, field) in children {
-            if field == Some("alternative") {
+            if field == Some("alternative") || (after_else && child.is_named() && !self.spec.is(self.spec.comment_kinds, child.kind())) {
+                after_else = false;
                 self.walk_alternative(child, nesting);
             } else {
+                if bare_else && child.child_count() == 0 && child.kind() == "else" {
+                    after_else = true;
+                }
                 self.walk(child, nesting + 1);
             }
         }
@@ -527,63 +598,19 @@ impl<'a> Walker<'a> {
     fn count_cases(&mut self, node: Node) {
         let spec = self.spec;
         let kind = node.kind();
-        if spec.is(spec.case_kinds, kind) {
+        self.cyclomatic += if spec.is(spec.case_kinds, kind) {
             // Python `case _:` is a default branch
-            if kind == "case_clause" {
-                let mut c = node.walk();
-                let wildcard = node
-                    .named_children(&mut c)
-                    .find(|n| n.kind() == "case_pattern")
-                    .map(|p| text(self.src, p).trim() == "_")
-                    .unwrap_or(false);
-                if wildcard {
-                    return;
-                }
-            }
-            self.cyclomatic += 1;
-            return;
-        }
-        match (spec.id, kind) {
-            ("java", "switch_label") => {
-                if node.child(0).map(|c| c.kind()) == Some("case") {
-                    self.cyclomatic += 1;
-                }
-            }
-            ("csharp", "switch_section") => {
-                let mut c = node.walk();
-                let n = node.children(&mut c).filter(|ch| ch.kind() == "case" || ch.kind() == "case_switch_label" || ch.kind() == "case_pattern_switch_label").count();
-                self.cyclomatic += n as u32;
-            }
-            ("csharp", "switch_expression_arm") => {
-                let first = node.named_child(0).map(|n| n.kind());
-                if first != Some("discard") {
-                    self.cyclomatic += 1;
-                }
-            }
-            ("rust", "match_arm") => {
-                let mut prev = node.prev_named_sibling();
-                while let Some(p) = prev {
-                    if p.kind() == "match_arm" {
-                        self.cyclomatic += 1;
-                        break;
-                    }
-                    prev = p.prev_named_sibling();
-                }
-                if let Some(pat) = node.child_by_field_name("pattern") {
-                    if pat.child_by_field_name("condition").is_some() {
-                        self.cyclomatic += 1;
-                    }
-                }
-            }
-            _ => {}
-        }
+            u32::from(!(kind == "case_clause" && is_wildcard_case(self.src, node)))
+        } else {
+            grammar_cases(spec.id, node)
+        };
     }
 
     fn is_logical(&self, node: Node) -> bool {
         if !self.spec.is(self.spec.logical_kinds, node.kind()) {
             return false;
         }
-        node.child_by_field_name("operator")
+        operand(node, "operator", "op")
             .map(|op| self.spec.logical_operators.contains(&op.kind()))
             .unwrap_or(false)
     }
@@ -592,13 +619,13 @@ impl<'a> Walker<'a> {
         if !self.is_logical(node) {
             return;
         }
-        if let Some(l) = node.child_by_field_name("left") {
+        if let Some(l) = operand(node, "left", "lhs") {
             self.flatten_logical(l, ops);
         }
-        if let Some(op) = node.child_by_field_name("operator") {
+        if let Some(op) = operand(node, "operator", "op") {
             ops.push(op.kind().to_string());
         }
-        if let Some(r) = node.child_by_field_name("right") {
+        if let Some(r) = operand(node, "right", "rhs") {
             self.flatten_logical(r, ops);
         }
     }
@@ -607,20 +634,28 @@ impl<'a> Walker<'a> {
         if self.fn_name == TOP_LEVEL || self.fn_name == "(anonymous)" {
             return false;
         }
-        // Java keeps the receiver in its own field; elsewhere it is part of the callee.
-        let (callee, receiver) = match node.child_by_field_name("function") {
-            Some(f) => {
-                let t = text(self.src, f);
-                let t = t.trim();
-                match t.rfind(['.', ':', '>']) {
-                    Some(i) => (t[i + 1..].to_string(), Some(t[..i].trim_end_matches([':', '-', '?', '.']).to_string())),
-                    None => (t.to_string(), None),
-                }
+        // Java, PHP and Ruby keep the receiver in its own field; elsewhere it is part of the callee.
+        let split_callee = |f: Node| {
+            let t = text(self.src, f).trim();
+            match t.rfind(['.', ':', '>']) {
+                Some(i) => (t[i + 1..].to_string(), Some(t[..i].trim_end_matches([':', '-', '?', '.']).to_string())),
+                None => (t.to_string(), None),
             }
-            None => match node.child_by_field_name("name") {
-                Some(n) => (text(self.src, n).to_string(), node.child_by_field_name("object").map(|o| text(self.src, o).to_string())),
-                None => return false,
-            },
+        };
+        let (callee, receiver) = if let Some(f) = node.child_by_field_name("function") {
+            split_callee(f)
+        } else if let Some(n) = node.child_by_field_name("name").or_else(|| node.child_by_field_name("method")) {
+            let recv = ["object", "scope", "receiver"].iter().find_map(|f| node.child_by_field_name(f));
+            (text(self.src, n).to_string(), recv.map(|o| text(self.src, o).to_string()))
+        } else if let Some(mut first) = node.named_child(0) {
+            // Kotlin and Swift: the callee is the first child, with no field.
+            // Swift reads `n * fact(n - 1)` as a call of `n * fact`, so take the rightmost operand.
+            while let Some(r) = first.child_by_field_name("rhs") {
+                first = r;
+            }
+            split_callee(first)
+        } else {
+            return false;
         };
         if last_segment(&callee).as_deref() != Some(self.fn_name) {
             return false;
@@ -629,7 +664,7 @@ impl<'a> Walker<'a> {
         // on the same object or type is recursion.
         match receiver.as_deref().map(str::trim) {
             None => true,
-            Some(r) => matches!(r, "self" | "this" | "Self" | "cls" | "base") || self.container.as_deref() == Some(r),
+            Some(r) => matches!(r, "self" | "this" | "Self" | "cls" | "base" | "$this" | "static") || self.container.as_deref() == Some(r),
         }
     }
 
@@ -679,6 +714,50 @@ fn is_magic(text: &str) -> bool {
     !matches!(trimmed.parse::<f64>(), Ok(v) if v == 0.0 || v == 1.0 || v == 2.0)
 }
 
+/// Branches added by a node that only some grammars treat as a case.
+fn grammar_cases(lang: &str, node: Node) -> u32 {
+    let first = node.child(0).map(|c| c.kind());
+    match (lang, node.kind()) {
+        // `default` labels and entries are not branches
+        ("java", "switch_label") | ("swift", "switch_entry") | ("c" | "cpp", "case_statement") => u32::from(first == Some("case")),
+        ("kotlin", "when_entry") => u32::from(first != Some("else")),
+        ("csharp", "switch_section") => {
+            let mut c = node.walk();
+            let n = node.children(&mut c).filter(|ch| matches!(ch.kind(), "case" | "case_switch_label" | "case_pattern_switch_label")).count();
+            n as u32
+        }
+        ("csharp", "switch_expression_arm") => u32::from(node.named_child(0).map(|n| n.kind()) != Some("discard")),
+        ("rust", "match_arm") => rust_arm_branches(node),
+        _ => 0,
+    }
+}
+
+/// Every arm after the first is a branch, and so is a guard (`x if x > 0 =>`).
+fn rust_arm_branches(node: Node) -> u32 {
+    let mut prev = node.prev_named_sibling();
+    let mut n = 0;
+    while let Some(p) = prev {
+        if p.kind() == "match_arm" {
+            n += 1;
+            break;
+        }
+        prev = p.prev_named_sibling();
+    }
+    let guarded = node.child_by_field_name("pattern").is_some_and(|pat| pat.child_by_field_name("condition").is_some());
+    n + u32::from(guarded)
+}
+
+fn is_wildcard_case(src: &[u8], node: Node) -> bool {
+    let mut c = node.walk();
+    let pattern = node.named_children(&mut c).find(|n| n.kind() == "case_pattern");
+    pattern.is_some_and(|p| text(src, p).trim() == "_")
+}
+
+/// A field that some grammars name differently (`left` / `lhs`).
+fn operand<'t>(node: Node<'t>, field: &str, alt: &str) -> Option<Node<'t>> {
+    node.child_by_field_name(field).or_else(|| node.child_by_field_name(alt))
+}
+
 fn has_label(node: Node) -> bool {
     if node.child_by_field_name("label").is_some() {
         return true;
@@ -691,13 +770,13 @@ fn has_label(node: Node) -> bool {
 }
 
 fn loop_label(kind: &str) -> &'static str {
-    if kind.starts_with("do") {
-        "do-while"
-    } else if kind.contains("while") {
+    const BY_PREFIX: &[(&str, &str)] = &[("do", "do-while"), ("repeat", "do-while"), ("until", "until"), ("loop", "loop")];
+    if let Some((_, label)) = BY_PREFIX.iter().find(|(prefix, _)| kind.starts_with(prefix)) {
+        return label;
+    }
+    if kind.contains("while") {
         "while"
-    } else if kind.starts_with("loop") {
-        "loop"
-    } else if kind.contains("foreach") || kind.contains("enhanced") || kind.contains("for_in") {
+    } else if ["foreach", "enhanced", "for_in"].iter().any(|k| kind.contains(k)) {
         "for-each"
     } else {
         "for"
@@ -705,18 +784,13 @@ fn loop_label(kind: &str) -> &'static str {
 }
 
 fn switch_label(kind: &str) -> &'static str {
-    if kind.starts_with("match") {
-        "match"
-    } else if kind.starts_with("select") {
-        "select"
-    } else {
-        "switch"
-    }
+    const BY_PREFIX: &[(&str, &str)] = &[("match", "match"), ("select", "select"), ("case", "case"), ("when", "when")];
+    BY_PREFIX.iter().find(|(prefix, _)| kind.starts_with(prefix)).map_or("switch", |(_, label)| label)
 }
 
 /// Identifiers and literals are normalized so renamed copies still match.
 fn token_hash(kind: &str) -> u64 {
-    let norm = if kind.contains("identifier") || matches!(kind, "self" | "this" | "super") {
+    let norm = if kind.contains("identifier") || matches!(kind, "self" | "this" | "super" | "name" | "constant") {
         "I"
     } else if kind.contains("string")
         || kind.contains("literal")
@@ -747,12 +821,28 @@ fn count_params(spec: &LangSpec, src: &[u8], node: Node) -> u32 {
         let _ = single;
         return 1;
     }
-    let Some(params) = node.child_by_field_name("parameters") else {
+    let params = node
+        .child_by_field_name("parameters")
+        .or_else(|| c_function_declarator(node).and_then(|d| d.child_by_field_name("parameters")));
+    let Some(params) = params else {
         let mut c = node.walk();
-        let found = node
-            .named_children(&mut c)
-            .find(|n| n.kind() == "closure_parameters" || n.kind() == "lambda_parameters");
-        return found.map(|p| count_param_list(spec, src, p)).unwrap_or(0);
+        let kids: Vec<Node> = node.named_children(&mut c).collect();
+        let list = kids
+            .iter()
+            .find(|n| matches!(n.kind(), "closure_parameters" | "lambda_parameters" | "function_value_parameters"))
+            .copied()
+            // Swift closures: `{ (z: Int) -> Int in ... }`
+            .or_else(|| {
+                let ty = node.child_by_field_name("type").filter(|t| t.kind() == "lambda_function_type")?;
+                let mut c = ty.walk();
+                let found = ty.named_children(&mut c).find(|n| n.kind() == "lambda_function_type_parameters");
+                found
+            });
+        if let Some(p) = list {
+            return count_param_list(spec, src, p);
+        }
+        // Swift functions list `parameter` nodes directly, with no wrapper
+        return kids.iter().filter(|n| n.kind() == "parameter").count() as u32;
     };
     if matches!(params.kind(), "implicit_parameter" | "identifier") {
         return 1;
@@ -772,7 +862,8 @@ fn count_param_list(spec: &LangSpec, src: &[u8], params: Node) -> u32 {
         }
         let t = text(src, p);
         let bare = t.split([':', '=']).next().unwrap_or(t).trim();
-        if spec.implicit_params.contains(&bare) {
+        // C `f(void)` takes no parameters
+        if spec.implicit_params.contains(&bare) || (k == "parameter_declaration" && bare == "void") {
             continue;
         }
         if spec.param_style == ParamStyle::Go && k == "parameter_declaration" {

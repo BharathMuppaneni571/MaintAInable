@@ -40,6 +40,9 @@ fn is_private(file: &File, lines: &[&str], start: usize, name: &str) -> bool {
             indent == 0 && t.starts_with("func ") && !t.starts_with("func (") && name.chars().next().is_some_and(char::is_lowercase) && !matches!(name, "main" | "init")
         }
         "java" | "csharp" => t.starts_with("private ") && !t.contains(" static void main") && !above(1).starts_with('@') && !above(1).starts_with('['),
+        "kotlin" | "swift" | "php" => (t.starts_with("private ") || t.starts_with("fileprivate ")) && !above(1).starts_with('@') && !above(1).starts_with("#["),
+        // C and C++ `static` functions are visible only in their own file
+        "c" | "cpp" => indent == 0 && t.starts_with("static ") && !t.starts_with("static inline"),
         _ => false,
     }
 }
@@ -57,7 +60,7 @@ fn complete(lang: &str, t: &str) -> bool {
         return false;
     }
     match lang {
-        "python" | "go" => !t.ends_with(['\\', ',', '+', '-', '&', '|', '.']),
+        "python" | "go" | "kotlin" | "swift" => !t.ends_with(['\\', ',', '+', '-', '&', '|', '.']),
         "rust" => t.ends_with(';') || t == "break" || t == "continue",
         _ => t.ends_with(';') || matches!(t, "break" | "continue" | "return"),
     }
@@ -110,7 +113,7 @@ pub fn check(file: &File, text: &Text, words: &Words, changed: &[&ChangedFunctio
         if text.is_comment(file.lang, i) {
             continue;
         }
-        let code = if file.lang == "python" { line.split(" #").next().unwrap_or(line) } else { line.split(" //").next().unwrap_or(line) };
+        let code = if file.lang == "python" || file.lang == "ruby" { line.split(" #").next().unwrap_or(line) } else { line.split(" //").next().unwrap_or(line) };
         if BREAKPOINT.is_match(code) {
             let mut found = issue(IssueKind::DeadCode, Severity::Warning, file.rel, i, "A debugging breakpoint was left in. It stops the program when it runs.".to_string());
             found.function = owner(file, i).map(str::to_string);
@@ -178,5 +181,46 @@ mod tests {
         check(&file, &Text::new(src), &words, &[&changed], &mut out);
         let at: Vec<(u32, &str)> = out.iter().map(|i| (i.line, i.message.split(' ').next().unwrap())).collect();
         assert_eq!(at, [(0, "`helper`"), (7, "This"), (4, "A"), (7, "Debug"), (9, "Debug")], "{out:#?}");
+    }
+
+    fn unused(rel: &str, lang: &'static str, src: &str, functions: &[ExtractedFunction]) -> Vec<String> {
+        let ids: Vec<String> = functions.iter().map(|f| f.name.clone()).collect();
+        let file = File {
+            rel,
+            lang,
+            content: src.as_bytes(),
+            functions,
+            ids: &ids,
+            settings: crate::config::FileSettings { preset: Default::default(), checks: Default::default() },
+        };
+        let words = Words::new(&[(&file, src)]);
+        let mut out = Vec::new();
+        check(&file, &Text::new(src), &words, &[], &mut out);
+        out.into_iter().map(|i| i.message).collect()
+    }
+
+    #[test]
+    fn private_functions_in_the_new_languages() {
+        let c = "static int helper(void) {
+  return 1;
+}
+int main(void) {
+  return 0;
+}
+";
+        assert_eq!(unused("a.c", "c", c, &[func("helper", 0, 2), func("main", 3, 5)]), ["`helper` is never called. It may be safe to delete."]);
+        let kt = "class A {
+    private fun helper() = 1
+    fun run() = 2
+}
+";
+        assert_eq!(unused("A.kt", "kotlin", kt, &[func("helper", 1, 1), func("run", 2, 2)]).len(), 1);
+        // a Ruby `return ... if` guard is not the end of the method
+        let rb = "def run(x)
+  return 1 if x
+  x + 1
+end
+";
+        assert!(unused("a.rb", "ruby", rb, &[func("run", 0, 3)]).is_empty());
     }
 }

@@ -27,7 +27,7 @@ GitHub Action. Both run entirely on your computer.
   apart and files that change together with no link in the code. They are in
   the `insights` part of the JSON report.
 
-Languages: TypeScript, JavaScript (including JSX and TSX), Python, Rust, Go, Java and C#.
+Languages: TypeScript, JavaScript (including JSX and TSX), Python, Rust, Go, Java, C#, PHP, Ruby, Kotlin, Swift, C and C++. Header files (`.h`) are read as C++, which also covers plain C headers.
 
 ## How to test
 

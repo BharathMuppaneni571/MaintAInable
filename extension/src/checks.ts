@@ -57,7 +57,7 @@ export function issueCounts(issues: Iterable<Issue>): { info: CheckInfo; warning
 /** The comment that switches checks off for the next line, in the file's language. */
 export function ignoreComment(lang: string, indent: string, reason = "reason"): string {
   const text = `maintainable-ignore: ${reason}`;
-  return lang === "python" ? `${indent}# ${text}\n` : `${indent}// ${text}\n`;
+  return lang === "python" || lang === "ruby" ? `${indent}# ${text}\n` : `${indent}// ${text}\n`;
 }
 
 /** The report with only the issues from checks that are switched on, for the dashboard. */
