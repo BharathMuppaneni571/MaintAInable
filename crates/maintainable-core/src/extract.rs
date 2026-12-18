@@ -38,6 +38,9 @@ pub struct ExtractedFunction {
     /// Number literals other than 0, 1 and 2.
     #[serde(default)]
     pub magic_numbers: u32,
+    /// The block worth moving into a function of its own, if any.
+    #[serde(default)]
+    pub split: Option<crate::split::Split>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -318,6 +321,7 @@ struct Walker<'a> {
     tokens: Vec<u64>,
     short_names: HashSet<String>,
     magic_numbers: u32,
+    blocks: Vec<crate::split::Block>,
 }
 
 impl<'a> Walker<'a> {
@@ -337,11 +341,14 @@ impl<'a> Walker<'a> {
             tokens: Vec::new(),
             short_names: HashSet::new(),
             magic_numbers: 0,
+            blocks: Vec::new(),
         }
     }
 
     fn finish(mut self, name: String, qualified_name: String, range: Range, params: u32) -> ExtractedFunction {
         self.increments.sort_by_key(|i| i.line);
+        let fn_lines = range.end_line.saturating_sub(range.start_line) + 1;
+        let split = crate::split::suggest(&self.blocks, &self.increments, self.cognitive, self.max_nesting, fn_lines);
         ExtractedFunction {
             name,
             qualified_name,
@@ -357,6 +364,7 @@ impl<'a> Walker<'a> {
             fingerprints: crate::dup::fingerprints(&self.tokens),
             short_names: self.short_names.len() as u32,
             magic_numbers: self.magic_numbers,
+            split,
         }
     }
 
@@ -373,6 +381,12 @@ impl<'a> Walker<'a> {
 
     fn structural(&mut self, node: Node, nesting: u32, label: &str) {
         self.add(node, nesting, true, label);
+        self.blocks.push(crate::split::Block {
+            start_line: node.start_position().row as u32,
+            end_line: node.end_position().row as u32,
+            nesting,
+            label: label.to_string(),
+        });
         self.max_nesting = self.max_nesting.max(nesting + 1);
     }
 

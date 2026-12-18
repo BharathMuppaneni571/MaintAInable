@@ -370,6 +370,10 @@ fn a_baseline_lets_only_new_problems_fail() {
     let b = baseline::take(&before, |_| Limits::of(Preset::Balanced));
     assert_eq!(b.kind, baseline::KIND);
     assert!(b.functions.values().any(|v| *v == Verdict::Refactor), "the old function is over the limits: {:?}", b.functions);
+    // The outer loop holds everything, so the split is the `if` inside it.
+    let split = before.files[0].functions.iter().find(|f| f.name == "old").and_then(|f| f.split.clone()).expect("a split suggestion");
+    assert_eq!((split.start_line, split.label.as_str()), (2, "if"));
+    assert!(split.extracted < split.moved && split.left >= 1);
 
     // Touch the old function without making it worse, and add a new deep one.
     r.write("src/legacy.ts", &DEEP.replace("c--", "c -= 1"));

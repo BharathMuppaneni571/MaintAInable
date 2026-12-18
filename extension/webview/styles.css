@@ -1793,3 +1793,15 @@ p {
   min-width: 64px;
   color: var(--muted);
 }
+
+/* Split suggestion */
+.split code {
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.95em;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--vscode-textCodeBlock-background);
+}
+.split .btn {
+  margin-top: 6px;
+}

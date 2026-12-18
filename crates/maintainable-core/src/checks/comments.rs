@@ -261,6 +261,7 @@ mod tests {
                 fingerprints: vec![],
                 short_names: 0,
                 magic_numbers: 0,
+                split: None,
             };
             let ids = vec!["id".to_string()];
             let file = File {

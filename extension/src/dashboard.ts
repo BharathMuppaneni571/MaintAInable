@@ -23,10 +23,7 @@ export class Dashboard implements vscode.Disposable {
   constructor(context: vscode.ExtensionContext, store: Store) {
     this.context = context;
     this.store = store;
-    this.subs = [
-      store.onDidChange(() => this.postReport()),
-      vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration("maintainable.checks") && this.postReport()),
-    ];
+    this.subs = [store.onDidChange(() => this.postReport()), vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration("maintainable.checks") && this.postReport())];
   }
 
   show(focusId?: string): void {
@@ -68,7 +65,7 @@ export class Dashboard implements vscode.Disposable {
         this.pendingFocus = undefined;
         break;
       case "open":
-        void vscode.commands.executeCommand("maintainable.reveal", { path: m.path, range: m.range });
+        void vscode.commands.executeCommand("maintainable.reveal", { path: m.path, range: m.range, select: m.select });
         break;
       case "analyze":
         void vscode.commands.executeCommand("maintainable.analyze");
@@ -145,13 +142,7 @@ export class Dashboard implements vscode.Disposable {
     const nonce = makeNonce();
     const script = webview.asWebviewUri(vscode.Uri.joinPath(media, "webview.js"));
     const style = webview.asWebviewUri(vscode.Uri.joinPath(media, "webview.css"));
-    const csp = [
-      "default-src 'none'",
-      `style-src ${webview.cspSource}`,
-      `script-src 'nonce-${nonce}'`,
-      `img-src ${webview.cspSource} data:`,
-      `font-src ${webview.cspSource}`,
-    ].join("; ");
+    const csp = ["default-src 'none'", `style-src ${webview.cspSource}`, `script-src 'nonce-${nonce}'`, `img-src ${webview.cspSource} data:`, `font-src ${webview.cspSource}`].join("; ");
     return `<!DOCTYPE html>
 <html lang="en">
 <head>

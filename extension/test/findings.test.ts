@@ -63,13 +63,22 @@ test("hot spots: most points first, one line each, nested functions left out", (
 
 test("findings: verdicts for changes, the complexity limit for the rest", () => {
   const all = findings(new ReportIndex(report), 15, "all").get("src/a.ts") ?? [];
-  assert.deepEqual(all.map((f) => [f.id, f.kind]), [["busy", "complexity"], ["fresh", "refactor"]]);
+  assert.deepEqual(
+    all.map((f) => [f.id, f.kind]),
+    [
+      ["busy", "complexity"],
+      ["fresh", "refactor"],
+    ],
+  );
   assert.equal(all[0].message, "busy: cognitive complexity 20 (limit 15), cyclomatic 4, 11 lines of code");
   assert.equal(all[1].message, "fresh: needs a refactor. Cognitive complexity 30, over the limit of 25");
   assert.deepEqual(all[1].copyOf, { path: "src/a.ts", line: 0, name: "busy" });
 
   const changesOnly = findings(new ReportIndex(report), 15, "changes").get("src/a.ts") ?? [];
-  assert.deepEqual(changesOnly.map((f) => f.id), ["fresh"]);
+  assert.deepEqual(
+    changesOnly.map((f) => f.id),
+    ["fresh"],
+  );
   assert.equal(findings(new ReportIndex(report), 15, "off").size, 0);
   assert.equal(findings(new ReportIndex(report), 50, "all").get("src/a.ts")?.length, 1);
 });
@@ -81,6 +90,12 @@ test("fix prompt names the function, the reasons and the lines, 1-based", () => 
   assert.match(prompt, /- Cognitive complexity 20, over the limit of 15/);
   assert.match(prompt, /- line 5: \+3 if \(nested 2\), \+1 && sequence/);
   assert.match(prompt, /Keep the behaviour exactly the same/);
+});
+
+test("fix prompt suggests where to split when the report has a split", () => {
+  const [busy] = findings(new ReportIndex(report), 15, "all").get("src/a.ts") ?? [];
+  const prompt = fixPrompt("src/a.ts", { ...busy, split: { startLine: 3, endLine: 8, label: "for", moved: 12, extracted: 8, left: 8 } });
+  assert.match(prompt, /- A good first step: move lines 4 to 9 \(the `for` block\) into a well-named helper\. It holds 12 of the complexity points\./);
 });
 
 test("end-of-line text and severity for the editor", () => {
@@ -95,7 +110,10 @@ test("end-of-line text and severity for the editor", () => {
 
 test("top findings: refactors, then reviews, then the rest, top to bottom", async () => {
   const { topFindings } = await import("../src/findings.ts");
-  const f = (id: string, kind: "refactor" | "review" | "complexity", line: number) => ({ id, kind, line } as unknown as Parameters<typeof topFindings>[0][number]);
+  const f = (id: string, kind: "refactor" | "review" | "complexity", line: number) => ({ id, kind, line }) as unknown as Parameters<typeof topFindings>[0][number];
   const picked = topFindings([f("c", "complexity", 1), f("r2", "review", 9), f("x", "refactor", 30), f("r1", "review", 5)]);
-  assert.deepEqual(picked.map((p) => p.id), ["x", "r1", "r2"]);
+  assert.deepEqual(
+    picked.map((p) => p.id),
+    ["x", "r1", "r2"],
+  );
 });

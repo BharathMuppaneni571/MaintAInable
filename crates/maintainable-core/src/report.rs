@@ -218,6 +218,9 @@ pub struct FunctionReport {
     /// Who has worked on it, for risky functions only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knowledge: Option<Knowledge>,
+    /// The block worth moving into a function of its own, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<crate::split::Split>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

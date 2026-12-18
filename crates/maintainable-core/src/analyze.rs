@@ -295,6 +295,7 @@ fn run(opts: &Options, progress: &(dyn Fn(Progress) + Sync), cancel: &AtomicBool
                 ignored: crate::checks::ignore_reason(&m.content, f.range.start_line),
                 reading_seconds: insights::reading_seconds(f),
                 knowledge: None,
+                split: f.split.clone(),
             });
         }
         let max_risk = functions.iter().map(|f| f.risk).max().unwrap_or(0);
@@ -539,6 +540,7 @@ pub fn analyze_file(path: &Path, project: Option<&Report>) -> anyhow::Result<Fil
                 ignored: crate::checks::ignore_reason(&content, f.range.start_line),
                 reading_seconds: insights::reading_seconds(f),
                 knowledge: earlier.and_then(|pf| pf.knowledge.clone()),
+                split: f.split.clone(),
             }
         })
         .collect();

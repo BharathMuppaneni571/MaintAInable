@@ -139,6 +139,7 @@ mod tests {
             fingerprints: vec![],
             short_names: 0,
             magic_numbers: 0,
+            split: None,
         }
     }
 

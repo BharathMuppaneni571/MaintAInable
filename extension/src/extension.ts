@@ -19,17 +19,10 @@ import { Pause } from "./pause.ts";
 import { FocusMode, ProblemHighlights, ScoreChips } from "./overlays.ts";
 
 const SUPPORTED = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|rs|go|java|cs)$/i;
-const SELECTOR: vscode.DocumentSelector = [
-  "typescript",
-  "typescriptreact",
-  "javascript",
-  "javascriptreact",
-  "python",
-  "rust",
-  "go",
-  "java",
-  "csharp",
-].map((language) => ({ language, scheme: "file" }));
+const SELECTOR: vscode.DocumentSelector = ["typescript", "typescriptreact", "javascript", "javascriptreact", "python", "rust", "go", "java", "csharp"].map((language) => ({
+  language,
+  scheme: "file",
+}));
 
 export function activate(context: vscode.ExtensionContext): void {
   const store = new Store();
@@ -143,12 +136,10 @@ async function scan(runner: Runner, store: Store, problems: Problems): Promise<{
     void vscode.window.showErrorMessage("MaintAInable: the scan failed.", "Show Log").then((b) => b && vscode.commands.executeCommand("maintainable.showLog"));
   } else {
     const found = result.warnings === 0 ? "nothing to fix" : `${result.warnings} ${result.warnings === 1 ? "function" : "functions"} to look at`;
-    void vscode.window
-      .showInformationMessage(`MaintAInable: scanned ${result.files} files, ${found}.`, "Show Problems", "Open Dashboard")
-      .then((b) => {
-        if (b === "Show Problems") void vscode.commands.executeCommand("workbench.actions.view.problems");
-        if (b === "Open Dashboard") void vscode.commands.executeCommand("maintainable.openDashboard");
-      });
+    void vscode.window.showInformationMessage(`MaintAInable: scanned ${result.files} files, ${found}.`, "Show Problems", "Open Dashboard").then((b) => {
+      if (b === "Show Problems") void vscode.commands.executeCommand("workbench.actions.view.problems");
+      if (b === "Open Dashboard") void vscode.commands.executeCommand("maintainable.openDashboard");
+    });
   }
   return result;
 }
@@ -251,12 +242,17 @@ class Runner implements vscode.Disposable {
         },
         (progress, token) => {
           token.onCancellationRequested(() => source.cancel());
-          return analyzeProject(this.context, root, {
-            report: (p) => {
-              progress.report(p);
-              if (p.message) this.store.state = { kind: "running", message: p.message };
+          return analyzeProject(
+            this.context,
+            root,
+            {
+              report: (p) => {
+                progress.report(p);
+                if (p.message) this.store.state = { kind: "running", message: p.message };
+              },
             },
-          }, source.token);
+            source.token,
+          );
         },
       );
       this.store.history = await this.recordHistory(root, report);
@@ -349,7 +345,7 @@ async function reveal(store: Store, args: RevealArgs): Promise<void> {
   if (!store.root || !args?.path) return;
   const uri = vscode.Uri.file(path.join(store.root, ...args.path.split("/")));
   const r = args.range;
-  const selection = new vscode.Range(r.startLine, r.startChar, r.startLine, r.startChar);
+  const selection = args.select ? new vscode.Range(r.startLine, 0, r.endLine + 1, 0) : new vscode.Range(r.startLine, r.startChar, r.startLine, r.startChar);
   try {
     const editor = await vscode.window.showTextDocument(uri, { selection, preview: true });
     editor.revealRange(new vscode.Range(r.startLine, 0, r.endLine, 0), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
@@ -381,7 +377,6 @@ async function exportReport(store: Store): Promise<void> {
   const choice = await vscode.window.showInformationMessage(`Saved the report to ${name}. It works offline in any browser, and the browser's Print can save it as a PDF.`, "Open in Browser");
   if (choice === "Open in Browser") void vscode.env.openExternal(target);
 }
-
 
 /** Switch one of the other checks on or off for this workspace. */
 async function setCheck(setting: unknown, on: unknown): Promise<void> {

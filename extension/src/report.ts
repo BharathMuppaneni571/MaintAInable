@@ -44,6 +44,22 @@ export interface FunctionReport {
   readingSeconds?: number;
   /** How many people changed it in the last two years. Counts only. */
   knowledge?: Knowledge;
+  /** The block worth moving into a function of its own, from the syntax tree. */
+  split?: Split;
+}
+
+/** A block to move into its own function. Lines are 0-based and inclusive. */
+export interface Split {
+  startLine: number;
+  endLine: number;
+  /** What the block is: "for", "if", "catch" and so on. */
+  label: string;
+  /** Complexity points inside the block now. */
+  moved: number;
+  /** About what the new function would score. */
+  extracted: number;
+  /** About what would stay. */
+  left: number;
 }
 
 /** How many people changed a function lately. Nobody is named. */

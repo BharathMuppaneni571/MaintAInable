@@ -13,7 +13,7 @@ export type ToWebview =
 
 export type FromWebview =
   | { type: "ready" }
-  | { type: "open"; path: string; range: Range }
+  | { type: "open"; path: string; range: Range; select?: boolean }
   | { type: "analyze" }
   | { type: "export" }
   | { type: "copyPrompt"; path: string; id: string }

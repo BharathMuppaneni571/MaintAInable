@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { ChangedFunction, FileReport, FunctionReport, HistoryPoint, Increment, Issue, Metrics, Preset, Report } from "../../src/report.ts";
+import type { ChangedFunction, FileReport, FunctionReport, HistoryPoint, Increment, Issue, Metrics, Preset, Report, Split } from "../../src/report.ts";
 import type { ToWebview } from "../../src/messages.ts";
 import { partnersOf } from "../../src/coupling.ts";
 import { checkInfo } from "../../src/checks.ts";
@@ -100,8 +100,8 @@ function copyPrompt(path: string, id: string) {
   vscode.postMessage({ type: "copyPrompt", path, id });
 }
 
-function open(path: string, range: FunctionReport["range"]) {
-  vscode.postMessage({ type: "open", path, range });
+function open(path: string, range: FunctionReport["range"], select = false) {
+  vscode.postMessage({ type: "open", path, range, select });
 }
 
 function FunctionDetail({
@@ -148,6 +148,7 @@ function FunctionDetail({
       {fn.ignored && <p class="d-note">Left as is on purpose: {fn.ignored}</p>}
       {fn.reasons.length > 0 && <Reasons reasons={fn.reasons} />}
       <FunctionFacts reading={fn.readingSeconds} knowledge={fn.knowledge} />
+      {fn.split && <SplitHint split={fn.split} path={file.path} total={fn.metrics.cognitive} />}
       <MetricGrid metrics={fn.metrics} />
       {!sample && <ComplexityHistory id={fn.id} now={fn.metrics.cognitive} limit={limitsFor(preset).cognitive.review} />}
       <Increments increments={fn.increments} total={fn.metrics.cognitive} />
@@ -340,6 +341,25 @@ function FunctionFacts({ reading, knowledge }: { reading?: number; knowledge?: F
         </p>
       )}
     </div>
+  );
+}
+
+/** Where to split a long function, worked out from its syntax tree. */
+function SplitHint({ split, path, total }: { split: Split; path: string; total: number }) {
+  const lines = { startLine: split.startLine, startChar: 0, endLine: split.endLine, endChar: 0 };
+  return (
+    <section class="d-section split">
+      <h3 class="d-h">Where to split it</h3>
+      <p>
+        Move lines {split.startLine + 1} to {split.endLine + 1}, the <code>{split.label}</code> block, into a function of its own. It holds {split.moved} of the {total} complexity points.
+      </p>
+      <p class="d-note">
+        After the move, about {split.extracted} would go with it and about {split.left} would stay here. <span class="estimate">estimate</span>
+      </p>
+      <Button kind="ghost" onClick={() => open(path, lines, true)}>
+        Show these lines
+      </Button>
+    </section>
   );
 }
 

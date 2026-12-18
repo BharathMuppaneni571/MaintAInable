@@ -4,7 +4,7 @@
 // vscode diagnostics.
 
 import type { ReportIndex } from "./model.ts";
-import type { ChangedFunction, FunctionReport, Increment } from "./report.ts";
+import type { ChangedFunction, FunctionReport, Increment, Split } from "./report.ts";
 
 export type ProblemsMode = "all" | "changes" | "off";
 export type FindingKind = "refactor" | "review" | "complexity";
@@ -29,6 +29,8 @@ export interface Finding {
   spots: Spot[];
   /** The near-copy, when the function repeats another one. */
   copyOf?: { path: string; line: number; name: string };
+  /** The block worth moving into its own function. */
+  split?: Split;
 }
 
 const MAX_SPOTS = 10;
@@ -71,6 +73,7 @@ function verdictFinding(index: ReportIndex, c: ChangedFunction): Finding {
       line: target ? target.fn.range.startLine : 0,
       name: c.similarTo.name,
     },
+    split: index.functions.get(c.id)?.fn.split,
   };
 }
 
@@ -84,13 +87,9 @@ function complexityFinding(fn: FunctionReport, max: number): Finding {
     startChar: fn.range.startChar,
     endLine: fn.range.endLine,
     message: `${fn.qualifiedName}: cognitive complexity ${cognitive} (limit ${max}), cyclomatic ${cyclomatic}, ${sloc} lines of code`,
-    reasons: [
-      `Cognitive complexity ${cognitive}, ${cognitive > max ? "over" : "against"} the limit of ${max}`,
-      `Cyclomatic complexity ${cyclomatic}`,
-      `${sloc} lines of code`,
-      ...fn.reasons,
-    ],
+    reasons: [`Cognitive complexity ${cognitive}, ${cognitive > max ? "over" : "against"} the limit of ${max}`, `Cyclomatic complexity ${cyclomatic}`, `${sloc} lines of code`, ...fn.reasons],
     spots: hotSpots(fn),
+    split: fn.split,
   };
 }
 
@@ -110,7 +109,11 @@ export function findings(index: ReportIndex, maxCognitive: number, mode: Problem
         if (!judged.has(fn.id) && !fn.ignored && fn.metrics.cognitive > maxCognitive) list.push(complexityFinding(fn, maxCognitive));
       }
     }
-    if (list.length) out.set(path, list.sort((a, b) => a.line - b.line));
+    if (list.length)
+      out.set(
+        path,
+        list.sort((a, b) => a.line - b.line),
+      );
   }
   return out;
 }
@@ -132,6 +135,10 @@ export function fixPrompt(path: string, f: Finding): string {
     ...f.reasons.map((r) => `- ${r}`),
   ];
   if (f.copyOf) lines.push(`- It repeats \`${f.copyOf.name}\` in ${f.copyOf.path} (line ${f.copyOf.line + 1}). Reuse that code instead of copying it.`);
+  if (f.split) {
+    const s = f.split;
+    lines.push(`- A good first step: move lines ${s.startLine + 1} to ${s.endLine + 1} (the \`${s.label}\` block) into a well-named helper. It holds ${s.moved} of the complexity points.`);
+  }
   if (f.spots.length) {
     lines.push("", "Where the complexity comes from:");
     for (const s of f.spots) lines.push(`- line ${s.line + 1}: ${s.text}`);

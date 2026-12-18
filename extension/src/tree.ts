@@ -24,6 +24,8 @@ type Node =
 export interface RevealArgs {
   path: string;
   range: Range;
+  /** Select the whole range instead of putting the cursor at its start. */
+  select?: boolean;
 }
 
 function reveal(path: string, range: Range): vscode.Command {
@@ -48,7 +50,12 @@ export class OverviewTree implements vscode.TreeDataProvider<Node> {
   private issues(index: ReportIndex): Issue[] {
     const config = vscode.workspace.getConfiguration("maintainable");
     if (config.get<string>("problems", "all") === "off") return [];
-    return [...visibleIssues(index, enabledChecks((k) => config.get<boolean>(`checks.${k}`))).values()].flat();
+    return [
+      ...visibleIssues(
+        index,
+        enabledChecks((k) => config.get<boolean>(`checks.${k}`)),
+      ).values(),
+    ].flat();
   }
 
   getChildren(node?: Node): Node[] {
@@ -81,12 +88,24 @@ export class OverviewTree implements vscode.TreeDataProvider<Node> {
     const r = this.store.report!;
     const s = r.summary;
     const facts: Node[] = [
-      { kind: "fact", label: `Health ${s.health}`, description: healthTrend(this.store.history), icon: "pulse", tooltip: "100 minus the average risk of the riskiest fifth of functions, weighted by length. The line shows the last scans, oldest first." },
+      {
+        kind: "fact",
+        label: `Health ${s.health}`,
+        description: healthTrend(this.store.history),
+        icon: "pulse",
+        tooltip: "100 minus the average risk of the riskiest fifth of functions, weighted by length. The line shows the last scans, oldest first.",
+      },
       { kind: "fact", label: plural(s.functions, "function"), description: `${plural(s.files, "file")} · ${s.sloc.toLocaleString()} lines`, icon: "symbol-method" },
       { kind: "fact", label: `${s.bands.critical} critical · ${s.bands.hot} hot`, description: `${s.bands.warm} warm · ${s.bands.cool} cool`, icon: "flame" },
     ];
     if (r.git.available) {
-      facts.push({ kind: "fact", label: `${plural(r.git.commitsScanned, "commit")} in the last ${r.git.windowDays} days`, icon: "git-commit", description: r.git.note ? "partial" : undefined, tooltip: r.git.note });
+      facts.push({
+        kind: "fact",
+        label: `${plural(r.git.commitsScanned, "commit")} in the last ${r.git.windowDays} days`,
+        icon: "git-commit",
+        description: r.git.note ? "partial" : undefined,
+        tooltip: r.git.note,
+      });
     } else {
       facts.push({ kind: "fact", label: "No git history", description: "complexity only", icon: "info", tooltip: r.git.note });
     }
