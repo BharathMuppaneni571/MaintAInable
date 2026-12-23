@@ -2,11 +2,19 @@
 # extension works offline from the first start. Runs by hand or on a version
 # tag; the packages are kept as workflow artifacts. A version tag also
 # publishes them to the Marketplace through Trusted Publishing: the
-# publisher's policy must name this repo and package.yml.
+# publisher's policy must name this repo and package.yml. The same tag
+# publishes them to Open VSX, with the OVSX_PAT secret when it is set and
+# through Open VSX Trusted Publishing when it is not. A run by hand can
+# publish to Open VSX too (not to the Marketplace) by ticking its box.
 name: Package
 
 on:
   workflow_dispatch:
+    inputs:
+      openvsx:
+        description: Also publish the packages to Open VSX
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
 
@@ -108,3 +116,25 @@ jobs:
           merge-multiple: true
       - name: Publish to the Marketplace
         run: npx --yes @vscode/vsce@latest publish --oidc --packagePath maintainable-*.vsix
+
+  # Open VSX gets the same six packages. A version already there is skipped,
+  # so a re-run or a run by hand for a published version does no harm.
+  publish-openvsx:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.openvsx
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      id-token: write # Open VSX Trusted Publishing, used when OVSX_PAT is not set
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: maintainable-*
+          merge-multiple: true
+      - name: Publish to Open VSX
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: npx --yes ovsx@1.5.0 publish --packagePath maintainable-*.vsix --skip-duplicate
